@@ -3,7 +3,7 @@ description: >-
   A pure Dart port of Mozilla PDF.js that parses and renders PDF documents
   in the browser through package:web, without dart:html or a JavaScript copy
   of pdf.js.
-version: 1.0.0
+version: 1.0.1
 repository: https://github.com/insinfo/dart_pdfjs
 issue_tracker: https://github.com/insinfo/dart_pdfjs/issues
 

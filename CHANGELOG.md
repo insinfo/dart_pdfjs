@@ -2,7 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.1 - 2026-11-29
+
+About 6.5× faster in the browser: the benchmark of the README (same Chrome,
+same PDFs) went from 8.9× to 1.37× the time of upstream pdf.js, with the same
+extracted text.
+
+### Added
+
+- The `/BrotliDecode` filter: a port of the Brotli decoder of pdf.js
+  (`external/brotli/decode.js`), with the browser `DecompressionStream`
+  when available.
+- Decoded images are sent to the main thread as `ImageBitmap`s when the
+  worker has an `OffscreenCanvas` (`PDFImage.createBitmap` of pdf.js), and
+  JPEG images can be decoded by the browser `ImageDecoder`
+  (`JpegStream.getTransferableImage`), enabled by default like pdf.js
+  (not in Chromium-based browsers). `ImageBitmap`s and `VideoFrame`s are
+  transferred by the worker port.
+- `tool/benchmark/run.dart`: compares dart_pdfjs with upstream pdf.js.
 
 ### Fixed
 
@@ -16,6 +33,13 @@ All notable changes to this project will be documented in this file.
 - Compiled to JavaScript, the CIDs of the built-in binary CMaps (CJK fonts)
   and the PostScript `not` operator used the unsigned 32-bit result of the
   dart2js `~` operator instead of the signed one of pdf.js.
+- CMYK JPEG images had wrong colors: their C, M and Y channels were copied as
+  R, G and B instead of being converted like `JpegImage._convertCmykToRgb`.
+  The `/Decode` transform of JPEG images and the `ColorTransform` entry (and
+  "RGB" component ids) are now taken into account like pdf.js.
+- `JpegImage.canUseImageDecoder` was a stub; `JpegStream.bytes` is read once
+  like upstream.
+- `PDFObjects.clear` couldn't close the `ImageBitmap`s in JavaScript.
 
 ### Changed
 

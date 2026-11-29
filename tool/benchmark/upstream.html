@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><title>bench upstream</title>
+<!-- Upstream pdf.js side of tool/benchmark/run.dart (generic build). -->
+<canvas id="c"></canvas>
+<script src="bench_config.js"></script>
+<script type="module">
+import * as pdfjs from '/referencia/pdf.js-master/build/generic/build/pdf.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc = '/referencia/pdf.js-master/build/generic/build/pdf.worker.mjs';
+const B = window.BENCH, results = [];
+const t0 = performance.now();
+const worker = new pdfjs.PDFWorker();
+await worker.promise;
+const workerStartup = performance.now() - t0;
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+for (const url of B.pdfs) {
+  const runs = [];
+  for (let r = 0; r < B.runs; r++) {
+    try {
+      let t = performance.now();
+      const doc = await pdfjs.getDocument({ url, worker, useWasm: false,
+        cMapUrl: B.cMapUrl, standardFontDataUrl: B.standardFontDataUrl }).promise;
+      const load = performance.now() - t;
+      const n = Math.min(doc.numPages, B.maxPages);
+      t = performance.now();
+      for (let i = 1; i <= n; i++) {
+        const page = await doc.getPage(i);
+        const vp = page.getViewport({ scale: B.scale });
+        canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      }
+      const render = performance.now() - t;
+      t = performance.now();
+      let chars = 0;
+      for (let i = 1; i <= n; i++) {
+        const page = await doc.getPage(i);
+        const tc = await page.getTextContent();
+        for (const it of tc.items) chars += (it.str || '').length;
+      }
+      const text = performance.now() - t;
+      runs.push({ load, render, text, pages: n, chars });
+      await doc.destroy();
+    } catch (e) { runs.push({ error: String(e) }); }
+  }
+  results.push({ url, runs });
+}
+window.__benchResult = JSON.stringify({ lib: 'upstream', workerStartup, results });
+document.title = 'done';
+</script>

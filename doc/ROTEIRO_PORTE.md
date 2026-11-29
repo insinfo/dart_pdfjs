@@ -160,5 +160,5 @@ poucos recursos. O limite padrão é 15 minutos e pode ser ajustado definindo
   do viewer `web/` portados, exceto os listados acima como não aplicáveis.
 - **Tamanho:** ~139 mil linhas Dart em `lib/` (234 arquivos) e ~32 mil em
   `example/` (78 arquivos); 182 arquivos de teste.
-- **Testes Unitários:** **1.719 testes VM + 1.246 testes Chrome (2.965 no total), 100% passando** (os 4 testes de GPU são pulados quando o Chrome não tem adaptador WebGPU).
+- **Testes Unitários:** **1.750 testes VM + 1.266 testes Chrome (3.016 no total), 100% passando** (os 4 testes de GPU são pulados quando o Chrome não tem adaptador WebGPU).
 - **Análise Estática (`dart analyze --fatal-infos`):** **0 issues**.

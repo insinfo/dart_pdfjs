@@ -237,11 +237,15 @@ Object? _decode(JSAny? value) {
         );
     }
   }
-  if (value.instanceOfString('ArrayBuffer')) {
-    return (value as JSArrayBuffer).toDart;
-  }
-  if (isTransferableImage(value)) {
-    return value;
+  // The structured clone of a plain object has the `Object` prototype; only
+  // the other objects need the (slower) `instanceof` tests.
+  if (!_isPlainObject(object)) {
+    if (value.instanceOfString('ArrayBuffer')) {
+      return (value as JSArrayBuffer).toDart;
+    }
+    if (isTransferableImage(value)) {
+      return value;
+    }
   }
   final keys = _keys(object);
   final length = keys.length;
@@ -280,7 +284,14 @@ Object _decodeView(JSObject view) {
   throw ArgumentError('Unsupported value received from the PDF worker');
 }
 
+/// Whether this code is compiled to JavaScript, where integral doubles are
+/// already `int`s (so [_number] doesn't change the value).
+const bool _isJavaScript = identical(1, 1.0);
+
 num _number(double value) {
+  if (_isJavaScript) {
+    return value;
+  }
   if (value.isFinite &&
       value == value.truncateToDouble() &&
       value.abs() <= 9007199254740991 &&
@@ -292,6 +303,17 @@ num _number(double value) {
 
 @JS('Object.keys')
 external JSArray<JSString> _keys(JSObject object);
+
+@JS('Object.getPrototypeOf')
+external JSAny? _getPrototypeOf(JSObject object);
+
+@JS('Object.prototype')
+external JSObject get _objectPrototype;
+
+bool _isPlainObject(JSObject object) {
+  final prototype = _getPrototypeOf(object);
+  return prototype == null || prototype.strictEquals(_objectPrototype).toDart;
+}
 
 @JS('Array.isArray')
 external bool _isArray(JSAny value);
