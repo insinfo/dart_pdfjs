@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 
-import 'package:pdfjs/pdfjs.dart';
+import 'package:dart_pdfjs/pdfjs_web.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -53,46 +53,28 @@ final class FakeAutolinkPage implements AutolinkPageView {
   List<double> getPagePoint(double x, double y) => [x * 2, 800 - y * 2];
 }
 
-final class FakeEditor implements AnnotationEditor {
-  FakeEditor(this.id);
+final class FakeEditorDocument implements EditorPdfDocument {
   @override
-  final String id;
-  int updates = 0;
-  bool destroyed = false;
-  late final web.HTMLDivElement element;
+  final AnnotationStorage annotationStorage = AnnotationStorage();
   @override
-  web.HTMLElement render() {
-    element = web.document.createElement('div') as web.HTMLDivElement;
-    element.textContent = id;
-    return element;
-  }
-
+  BaseFilterFactory? get filterFactory => null;
   @override
-  void update(PageViewport viewport) => updates++;
-  @override
-  void destroy() => destroyed = true;
+  Future<List<Map<String, Object?>>> getAnnotationsByType(
+    Set<int> types,
+  ) async =>
+      const [];
 }
 
-final class FakeEditorManager implements AnnotationEditorUIManager {
-  FakeEditorManager(this.editors);
-  final List<FakeEditor> editors;
-  @override
-  String direction = 'ltr';
-  @override
-  bool isVisible = true;
-  final List<(String, int)> events = [];
-  @override
-  void attachLayer(int pageIndex, AnnotationEditorLayer layer) {
-    events.add(('attach', pageIndex));
-  }
-
-  @override
-  void detachLayer(int pageIndex, AnnotationEditorLayer layer) {
-    events.add(('detach', pageIndex));
-  }
-
-  @override
-  Iterable<AnnotationEditor> editorsForPage(int pageIndex) => editors;
+AnnotationEditorUIManager createEditorManager(web.HTMLDivElement container) {
+  registerDefaultEditorTypes();
+  final viewer = web.document.createElement('div') as web.HTMLDivElement;
+  container.append(viewer);
+  return AnnotationEditorUIManager(
+    container: container,
+    viewer: viewer,
+    eventBus: EventBus(),
+    pdfDocument: FakeEditorDocument(),
+  );
 }
 
 final class FakeClasses implements PageClassList {
@@ -225,6 +207,8 @@ final class FakeDetailHost implements DetailPageHost {
   @override
   bool pdfPageLoaded = true;
   @override
+  Object? pageRecordedBBoxes;
+  @override
   RenderingState renderingState = RenderingState.finished;
   @override
   PDFPageDetailView? detailView;
@@ -259,7 +243,7 @@ void main() {
       );
       expect(links.map((link) => link.url), [
         'https://example.com/a',
-        'http://www.mozilla.org',
+        'http://www.mozilla.org/',
         'mailto:usu%C3%A1rio@exemplo.com',
       ]);
       expect(links.first.index, 4);
@@ -298,44 +282,70 @@ void main() {
   });
 
   group('AnnotationEditorLayerBuilder', () {
+    late web.HTMLDivElement container;
+    late AnnotationEditorUIManager manager;
+
+    setUp(() {
+      container = web.document.createElement('div') as web.HTMLDivElement;
+      web.document.body!.append(container);
+      manager = createEditorManager(container);
+    });
+
+    tearDown(() {
+      manager.destroy();
+      container.remove();
+    });
+
     test('renders, updates, hides, shows and changes page index', () async {
-      final editor = FakeEditor('editor-1');
-      final manager = FakeEditorManager([editor]);
       web.HTMLDivElement? appended;
       final builder = AnnotationEditorLayerBuilder(
         uiManager: manager,
         pageIndex: 0,
-        onAppend: (div) => appended = div,
+        onAppend: (div) {
+          appended = div;
+          container.append(div);
+        },
       );
       await builder.render(viewport: viewport());
-      expect(appended, same(builder.div));
-      expect(builder.div?.querySelector('#editor-1'), isNotNull);
-      expect(builder.div?.hasAttribute('hidden'), isFalse);
-      builder.hide();
-      expect(builder.div?.hasAttribute('hidden'), isTrue);
-      expect(builder.annotationEditorLayer?.paused, isTrue);
+      final div = builder.div!;
+      expect(appended, same(div));
+      expect(div.classList.contains('annotationEditorLayer'), isTrue);
+      expect(div.dir, manager.direction);
+      expect(manager.getLayer(0), same(builder.annotationEditorLayer));
+      // An empty layer, while not editing, is invisible.
+      expect(div.hasAttribute('hidden'), isTrue);
+
+      await manager.updateMode(AnnotationEditorType.ink);
       builder.show();
-      expect(builder.annotationEditorLayer?.paused, isFalse);
+      expect(div.hasAttribute('hidden'), isFalse);
+      builder.hide();
+      expect(div.hasAttribute('hidden'), isTrue);
+      builder.show();
+      expect(div.hasAttribute('hidden'), isFalse);
+
       await builder.render(viewport: viewport(2));
-      expect(editor.updates, 1);
+      expect(builder.annotationEditorLayer!.viewport.scale, 2);
+      expect(builder.div, same(div));
+
       builder.updatePageIndex(3);
-      expect(manager.events, containsAll([('detach', 0), ('attach', 3)]));
+      expect(builder.pageIndex, 3);
+
       builder.cancel();
-      expect(editor.destroyed, isTrue);
+      expect(builder.cancelled, isTrue);
+      expect(manager.getLayer(0), isNull);
     });
 
-    test('honors print intent, cancellation and manager visibility', () async {
-      final manager = FakeEditorManager([])..isVisible = false;
+    test('honors print intent and cancellation', () async {
       final builder = AnnotationEditorLayerBuilder(
         uiManager: manager,
         pageIndex: 0,
       );
       await builder.render(viewport: viewport(), intent: 'print');
       expect(builder.div, isNull);
-      await builder.render(viewport: viewport());
-      expect(builder.div?.hasAttribute('hidden'), isTrue);
       builder.cancel();
       expect(builder.cancelled, isTrue);
+      await builder.render(viewport: viewport());
+      expect(builder.div, isNull);
     });
   });
 

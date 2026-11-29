@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import 'package:dart_pdfjs/src/core/primitives.dart' show Name, Ref;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -183,6 +184,15 @@ void main() {
         'https://example.com/viewer.html#%5B0%2C%7B%22name%22%3A%22Fit%22%7D%5D',
       );
       expect(service.getDestinationHash(''), 'https://example.com/viewer.html');
+    });
+
+    test('serializes core Ref/Name objects like JSON.stringify', () {
+      final service = PDFLinkService();
+      expect(
+        service.getDestinationHash(<dynamic>[Ref.get(3, 0), Name.get('Fit')]),
+        '#%5B%7B%22num%22%3A3%2C%22gen%22%3A0%7D%2C'
+        '%7B%22name%22%3A%22Fit%22%7D%5D',
+      );
     });
 
     test('uses legacy JavaScript escaping for Unicode names', () {

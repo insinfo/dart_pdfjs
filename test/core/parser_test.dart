@@ -4,9 +4,9 @@
 import 'dart:typed_data';
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/stream.dart';
-import 'package:pdfjs/src/core/parser.dart';
-import 'package:pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/parser.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
 
 void main() {
   group('Lexer', () {

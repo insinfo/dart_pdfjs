@@ -2,7 +2,7 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'package:test/test.dart';
-import 'package:pdfjs/src/core/to_unicode_map.dart';
+import 'package:dart_pdfjs/src/core/to_unicode_map.dart';
 
 void main() {
   group('ToUnicodeMap', () {

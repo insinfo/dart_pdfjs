@@ -6,9 +6,11 @@ import 'package:web/web.dart' as web;
 
 import 'text_layer_builder.dart';
 import 'ui_utils.dart';
+import 'package:dart_pdfjs/pdfjs_web.dart' show EditorAccessibilityManager;
 
 /// Associates annotations/editors with text in visual reading order.
-final class TextAccessibilityManager implements TextAccessibilityController {
+final class TextAccessibilityManager
+    implements TextAccessibilityController, EditorAccessibilityManager {
   bool _enabled = false;
   List<web.HTMLElement>? _textChildren;
   final Map<String, int> _textNodes = {};

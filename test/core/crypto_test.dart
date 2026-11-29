@@ -4,10 +4,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/calculate_md5.dart';
-import 'package:pdfjs/src/core/calculate_sha256.dart';
-import 'package:pdfjs/src/core/calculate_sha_other.dart';
-import 'package:pdfjs/src/core/crypto.dart';
+import 'package:dart_pdfjs/src/core/calculate_md5.dart';
+import 'package:dart_pdfjs/src/core/calculate_sha256.dart';
+import 'package:dart_pdfjs/src/core/calculate_sha_other.dart';
+import 'package:dart_pdfjs/src/core/crypto.dart';
+import 'package:dart_pdfjs/src/core/decrypt_stream.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
 import 'package:test/test.dart';
 
 import 'crypto_test_vectors.dart';
@@ -736,5 +738,35 @@ void main() {
       final input = Uint8List.fromList([1, 2, 3]);
       expect(identical(NullCipher().decryptBlock(input), input), isTrue);
     });
+  });
+
+  group('AES streams', () {
+    // pdf.js reads the IV once and then switches to `_decryptBlock2`; the
+    // following 512-byte chunks of a DecryptStream must not be taken as IVs.
+    for (final keySize in [16, 32]) {
+      for (final size in [10, 496, 512, 600, 4000]) {
+        test('decrypts $size bytes in chunks with a ${keySize * 8}-bit key',
+            () {
+          final key = Uint8List.fromList(List.generate(keySize, (i) => i * 7));
+          final iv = Uint8List.fromList(List.generate(16, (i) => 200 - i));
+          final plain =
+              Uint8List.fromList(List.generate(size, (i) => (i * 31) & 0xff));
+          final pad = 16 - size % 16;
+          final padded =
+              Uint8List.fromList([...plain, ...List.filled(pad, pad)]);
+          AESBaseCipher cipher() =>
+              keySize == 16 ? AES128Cipher(key) : AES256Cipher(key);
+          final data =
+              Uint8List.fromList([...iv, ...cipher().encrypt(padded, iv)]);
+          final decryptor = cipher();
+          final stream = DecryptStream(
+            Stream(data),
+            null,
+            (chunk, finalize) => decryptor.decryptBlock(chunk, finalize),
+          );
+          expect(stream.getBytes(), plain);
+        });
+      }
+    }
   });
 }

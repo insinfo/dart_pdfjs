@@ -14,7 +14,7 @@
 
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/shared/util.dart' show AnnotationEditorParamsType;
+import 'package:dart_pdfjs/src/shared/util.dart' show AnnotationEditorParamsType;
 import 'package:web/web.dart' as web;
 
 import 'event_utils.dart';

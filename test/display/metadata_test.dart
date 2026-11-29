@@ -1,5 +1,5 @@
-import 'package:pdfjs/src/core/metadata_parser.dart';
-import 'package:pdfjs/src/display/metadata.dart';
+import 'package:dart_pdfjs/src/core/metadata_parser.dart';
+import 'package:dart_pdfjs/src/display/metadata.dart';
 import 'package:test/test.dart';
 
 Metadata parseMetadata(String data) {

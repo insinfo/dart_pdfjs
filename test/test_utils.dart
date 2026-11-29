@@ -1,9 +1,9 @@
 // Copyright 2017 Mozilla Foundation
 // Ported to Dart, 2026. Apache License 2.0.
 
-import 'package:pdfjs/src/core/base_stream.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/base_stream.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
 
 class XRefMockEntry {
   final Ref ref;

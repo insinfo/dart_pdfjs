@@ -3,13 +3,13 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/evaluator.dart';
-import 'package:pdfjs/src/core/image_evaluator.dart';
-import 'package:pdfjs/src/core/operator_list.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
-import 'package:pdfjs/src/core/xref.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/evaluator.dart';
+import 'package:dart_pdfjs/src/core/image_evaluator.dart';
+import 'package:dart_pdfjs/src/core/operator_list.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/xref.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 
 Dict dict(Map<String, dynamic> entries) {
@@ -317,14 +317,18 @@ void main() {
       });
       final operatorList = OperatorList(RenderingIntentFlag.opList);
       await PartialEvaluator(xref: xref(), pageIndex: 0).getOperatorList(
-        contentStream: StringStream('/Im Do'),
-        executionContext: null,
+        stream: StringStream('/Im Do'),
+        task: null,
         operatorList: operatorList,
         resources: resources,
       );
 
       expect(operatorList.fnArray, <int>[OPS.paintImageXObject]);
-      final image = operatorList.argsArray.single.single as Map;
+      // Without a worker handler the pixels take the place of the object id:
+      // `[imgData, width, height]`.
+      final args = operatorList.argsArray.single as List;
+      expect(args.sublist(1), <dynamic>[1, 1]);
+      final image = args.first as Map;
       expect(image['width'], 1);
       expect(image['height'], 1);
       expect(image['data'], orderedEquals(<int>[10, 20, 30, 255]));
@@ -335,8 +339,8 @@ void main() {
         () async {
       final operatorList = OperatorList(RenderingIntentFlag.opList);
       await PartialEvaluator(xref: xref(), pageIndex: 0).getOperatorList(
-        contentStream: StringStream('BI /W 1 /H 1 /BPC 8 /CS /RGB ID abc EI'),
-        executionContext: null,
+        stream: StringStream('BI /W 1 /H 1 /BPC 8 /CS /RGB ID abc EI'),
+        task: null,
         operatorList: operatorList,
       );
 

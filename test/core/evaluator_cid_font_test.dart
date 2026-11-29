@@ -3,11 +3,11 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/cid_font_data.dart';
-import 'package:pdfjs/src/core/cmap.dart';
-import 'package:pdfjs/src/core/font_translation.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/cid_font_data.dart';
+import 'package:dart_pdfjs/src/core/cmap.dart';
+import 'package:dart_pdfjs/src/core/font_translation.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
 import 'package:test/test.dart';
 
 Dict makeDict(Map<String, dynamic> values) {

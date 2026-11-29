@@ -295,82 +295,120 @@ String recoverGlyphName(String name, Map<String, int> glyphsUnicodeMap) {
       }
     }
   }
-  info("Unable to recover a standard glyph name for: \$name");
+  info("Unable to recover a standard glyph name for: $name");
   return name;
 }
 
+/// Reads a font property from either a `Map` (the representation used by the
+/// Dart port) or an object exposing the property as a getter.
+dynamic _fontProperty(dynamic properties, String name) {
+  if (properties is Map) {
+    return properties[name];
+  }
+  try {
+    switch (name) {
+      case 'flags':
+        return properties.flags;
+      case 'isInternalFont':
+        return properties.isInternalFont;
+      case 'baseEncodingName':
+        return properties.baseEncodingName;
+      case 'differences':
+        return properties.differences;
+    }
+  } on NoSuchMethodError {
+    // The property does not exist, i.e. it's `undefined` in JavaScript.
+  }
+  return null;
+}
+
+/// Shared logic for building a char code to glyph id mapping for Type1 and
+/// simple CFF fonts. See section 9.6.6.2 of the spec.
+/// [properties] Font properties object.
+/// [builtInEncoding] The encoding contained within the actual font data, either
+///   a (sparse) `List` or a `Map` keyed by char code.
+/// [glyphNames] Array of glyph names where the index is the glyph ID.
+/// Returns a char code to glyph ID map.
 Map<int, int> type1FontGlyphMapping(
-    dynamic properties, dynamic builtInEncoding, List<String> glyphNames) {
+    dynamic properties, dynamic builtInEncoding, List<dynamic> glyphNames) {
   final charCodeToGlyphId = <int, int>{};
   int glyphId;
-  List<String?> baseEncoding;
-  final bool isSymbolicFont = (properties.flags & FontFlags.Symbolic) != 0;
+  List<dynamic> baseEncoding;
+  final flags = _fontProperty(properties, 'flags');
+  final bool isSymbolicFont = flags is int && (flags & FontFlags.Symbolic) != 0;
+  final baseEncodingName = _fontProperty(properties, 'baseEncodingName');
 
-  if (properties.isInternalFont == true) {
-    baseEncoding =
-        builtInEncoding is List ? List<String?>.from(builtInEncoding) : [];
+  if (_fontProperty(properties, 'isInternalFont') == true) {
+    baseEncoding = builtInEncoding is List ? builtInEncoding : const [];
     for (int charCode = 0; charCode < baseEncoding.length; charCode++) {
-      glyphId = glyphNames.indexOf(baseEncoding[charCode] ?? '');
-      charCodeToGlyphId[charCode] = glyphId >= 0 ? glyphId : 0;
+      glyphId = glyphNames.indexOf(baseEncoding[charCode]);
+      charCodeToGlyphId[charCode] = glyphId >= 0 ? glyphId : /* notdef = */ 0;
     }
-  } else if (properties.baseEncodingName != null) {
-    baseEncoding = getEncoding(properties.baseEncodingName)?.cast<String?>() ??
-        const <String?>[];
+  } else if (baseEncodingName is String && baseEncodingName.isNotEmpty) {
+    // If a valid base encoding name was used, the mapping is initialized with
+    // that.
+    baseEncoding = getEncoding(baseEncodingName) ?? const <String>[];
     for (int charCode = 0; charCode < baseEncoding.length; charCode++) {
-      glyphId = glyphNames.indexOf(baseEncoding[charCode] ?? '');
-      charCodeToGlyphId[charCode] = glyphId >= 0 ? glyphId : 0;
+      glyphId = glyphNames.indexOf(baseEncoding[charCode]);
+      charCodeToGlyphId[charCode] = glyphId >= 0 ? glyphId : /* notdef = */ 0;
     }
-  } else if (isSymbolicFont && builtInEncoding != null) {
+  } else if (isSymbolicFont) {
+    // For a symbolic font the encoding should be the fonts built-in encoding.
     if (builtInEncoding is List) {
       for (int charCode = 0; charCode < builtInEncoding.length; charCode++) {
-        charCodeToGlyphId[charCode] = builtInEncoding[charCode];
+        final value = builtInEncoding[charCode];
+        if (value is int) {
+          charCodeToGlyphId[charCode] = value;
+        }
       }
     } else if (builtInEncoding is Map) {
-      for (final charCode in builtInEncoding.keys) {
-        charCodeToGlyphId[charCode as int] = builtInEncoding[charCode] as int;
+      for (final entry in builtInEncoding.entries) {
+        final value = entry.value;
+        if (entry.key is int && value is int) {
+          charCodeToGlyphId[entry.key as int] = value;
+        }
       }
     }
   } else {
+    // For non-symbolic fonts that don't have a base encoding the standard
+    // encoding should be used.
     baseEncoding = standardEncoding;
     for (int charCode = 0; charCode < baseEncoding.length; charCode++) {
-      glyphId = glyphNames.indexOf(baseEncoding[charCode] ?? '');
-      charCodeToGlyphId[charCode] = glyphId >= 0 ? glyphId : 0;
+      glyphId = glyphNames.indexOf(baseEncoding[charCode]);
+      charCodeToGlyphId[charCode] = glyphId >= 0 ? glyphId : /* notdef = */ 0;
     }
   }
 
-  final differences = properties.differences;
+  // Lastly, merge in the differences.
+  final differences = _fontProperty(properties, 'differences');
   Map<String, int>? glyphsUnicodeMap;
-  if (differences != null) {
-    if (differences is Map) {
-      for (final charCode in differences.keys) {
-        final glyphName = differences[charCode];
-        glyphId = glyphNames.indexOf(glyphName);
+  void mergeDifference(int charCode, String glyphName) {
+    glyphId = glyphNames.indexOf(glyphName);
 
-        if (glyphId == -1) {
-          glyphsUnicodeMap ??= getGlyphsUnicode();
-          final standardGlyphName =
-              recoverGlyphName(glyphName, glyphsUnicodeMap);
-          if (standardGlyphName != glyphName) {
-            glyphId = glyphNames.indexOf(standardGlyphName);
-          }
-        }
-        charCodeToGlyphId[charCode as int] = glyphId >= 0 ? glyphId : 0;
+    if (glyphId == -1) {
+      glyphsUnicodeMap ??= getGlyphsUnicode();
+      final standardGlyphName = recoverGlyphName(glyphName, glyphsUnicodeMap!);
+      if (standardGlyphName != glyphName) {
+        glyphId = glyphNames.indexOf(standardGlyphName);
       }
-    } else if (differences is List) {
-      for (int i = 0; i < differences.length; i++) {
-        if (differences[i] == null) continue;
-        final glyphName = differences[i];
-        glyphId = glyphNames.indexOf(glyphName);
+    }
+    charCodeToGlyphId[charCode] = glyphId >= 0 ? glyphId : /* notdef = */ 0;
+  }
 
-        if (glyphId == -1) {
-          glyphsUnicodeMap ??= getGlyphsUnicode();
-          final standardGlyphName =
-              recoverGlyphName(glyphName, glyphsUnicodeMap);
-          if (standardGlyphName != glyphName) {
-            glyphId = glyphNames.indexOf(standardGlyphName);
-          }
-        }
-        charCodeToGlyphId[i] = glyphId >= 0 ? glyphId : 0;
+  if (differences is Map) {
+    for (final entry in differences.entries) {
+      final charCode = entry.key is int
+          ? entry.key as int
+          : int.tryParse(entry.key.toString());
+      if (charCode != null && entry.value is String) {
+        mergeDifference(charCode, entry.value as String);
+      }
+    }
+  } else if (differences is List) {
+    for (int i = 0; i < differences.length; i++) {
+      final glyphName = differences[i];
+      if (glyphName is String) {
+        mergeDifference(i, glyphName);
       }
     }
   }
@@ -599,4 +637,3 @@ List<dynamic>? compileType3Glyph(Map<String, dynamic> imgData) {
     Float32List.fromList([0, 0, width.toDouble(), height.toDouble()]),
   ];
 }
-

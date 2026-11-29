@@ -2,8 +2,8 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'package:test/test.dart';
-import 'package:pdfjs/src/display/network_utils.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/display/network_utils.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 
 void main() {
   group('network_utils', () {

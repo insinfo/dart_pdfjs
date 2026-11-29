@@ -290,7 +290,7 @@ class BinaryCMapReader {
           }
           break;
         default:
-          throw Exception('BinaryCMapReader.process - unknown type: \$type');
+          throw Exception('BinaryCMapReader.process - unknown type: $type');
       }
     }
 

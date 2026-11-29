@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math' as math;
 
-import 'package:pdfjs/src/shared/util.dart' show AnnotationEditorType;
+import 'package:dart_pdfjs/src/shared/util.dart' show AnnotationEditorType;
 import 'package:web/web.dart' as web;
 
 import 'event_utils.dart';

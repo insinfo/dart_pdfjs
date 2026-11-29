@@ -51,6 +51,25 @@ class ParsedXMLProcessingInstruction {
   final int parsed;
 }
 
+/// JavaScript's `s[index]`: an empty string (upstream: `undefined`) when
+/// [index] is out of range, e.g. for a truncated document.
+String _charAt(String s, int index) =>
+    index >= 0 && index < s.length ? s[index] : '';
+
+/// JavaScript's `String.prototype.substring`, which clamps its arguments to
+/// the string bounds (a truncated document must not throw a `RangeError`).
+String _substring(String s, int start, [int? end]) {
+  final length = s.length;
+  var from = start.clamp(0, length);
+  var to = (end ?? length).clamp(0, length);
+  if (from > to) {
+    final tmp = from;
+    from = to;
+    to = tmp;
+  }
+  return s.substring(from, to);
+}
+
 bool isXmlWhitespace(String s, int index) {
   final ch = s.codeUnitAt(index);
   return ch == 0x20 || ch == 0x0a || ch == 0x0d || ch == 0x09;
@@ -167,7 +186,7 @@ class XMLParserBase {
     final name = s.substring(start, pos);
     skipWs();
     final attrStart = pos;
-    while (pos < s.length && (s[pos] != '?' || s[pos + 1] != '>')) {
+    while (pos < s.length && (s[pos] != '?' || _charAt(s, pos + 1) != '>')) {
       pos++;
     }
     return ParsedXMLProcessingInstruction(
@@ -184,7 +203,7 @@ class XMLParserBase {
       var j = i;
       if (ch == '<') {
         j++;
-        final ch2 = s[j];
+        final ch2 = _charAt(s, j);
         int q;
         switch (ch2) {
           case '/':
@@ -194,13 +213,13 @@ class XMLParserBase {
               onError(XMLParserErrorCode.unterminatedElement);
               return;
             }
-            onEndElement(s.substring(j, q));
+            onEndElement(_substring(s, j, q));
             j = q + 1;
             break;
           case '?':
             j++;
             final pi = _parseProcessingInstruction(s, j);
-            if (s.substring(j + pi.parsed, j + pi.parsed + 2) != '?>') {
+            if (_substring(s, j + pi.parsed, j + pi.parsed + 2) != '?>') {
               onError(XMLParserErrorCode.unterminatedXmlDeclaration);
               return;
             }
@@ -208,23 +227,23 @@ class XMLParserBase {
             j += pi.parsed + 2;
             break;
           case '!':
-            if (s.substring(j + 1, j + 3) == '--') {
+            if (_substring(s, j + 1, j + 3) == '--') {
               q = s.indexOf('-->', j + 3);
               if (q < 0) {
                 onError(XMLParserErrorCode.unterminatedComment);
                 return;
               }
-              onComment(s.substring(j + 3, q));
+              onComment(_substring(s, j + 3, q));
               j = q + 3;
-            } else if (s.substring(j + 1, j + 8) == '[CDATA[') {
+            } else if (_substring(s, j + 1, j + 8) == '[CDATA[') {
               q = s.indexOf(']]>', j + 8);
               if (q < 0) {
                 onError(XMLParserErrorCode.unterminatedCdat);
                 return;
               }
-              onCdata(s.substring(j + 8, q));
+              onCdata(_substring(s, j + 8, q));
               j = q + 3;
-            } else if (s.substring(j + 1, j + 8) == 'DOCTYPE') {
+            } else if (_substring(s, j + 1, j + 8) == 'DOCTYPE') {
               final q2 = s.indexOf('[', j + 8);
               var complexDoctype = false;
               q = s.indexOf('>', j + 8);
@@ -240,7 +259,7 @@ class XMLParserBase {
                 }
                 complexDoctype = true;
               }
-              onDoctype(s.substring(j + 8, q + (complexDoctype ? 1 : 0)));
+              onDoctype(_substring(s, j + 8, q + (complexDoctype ? 1 : 0)));
               j = q + (complexDoctype ? 2 : 1);
             } else {
               onError(XMLParserErrorCode.malformedElement);
@@ -254,11 +273,11 @@ class XMLParserBase {
               return;
             }
             var isClosed = false;
-            if (s.substring(j + content.parsed, j + content.parsed + 2) ==
+            if (_substring(s, j + content.parsed, j + content.parsed + 2) ==
                 '/>') {
               isClosed = true;
-            } else if (s.substring(
-                    j + content.parsed, j + content.parsed + 1) !=
+            } else if (_substring(
+                    s, j + content.parsed, j + content.parsed + 1) !=
                 '>') {
               onError(XMLParserErrorCode.unterminatedElement);
               return;
@@ -271,7 +290,7 @@ class XMLParserBase {
         while (j < s.length && s[j] != '<') {
           j++;
         }
-        onText(_resolveEntities(s.substring(i, j)));
+        onText(_resolveEntities(_substring(s, i, j)));
       }
       i = j;
     }

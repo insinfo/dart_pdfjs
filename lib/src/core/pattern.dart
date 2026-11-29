@@ -222,7 +222,8 @@ class RadialAxialShading extends BaseShading {
     if (dict.has('Background')) {
       final bg = dict.get('Background');
       if (bg is List) {
-        final fList = Float32List.fromList(bg.map((e) => (e as num).toDouble()).toList());
+        final fList =
+            Float32List.fromList(bg.map((e) => (e as num).toDouble()).toList());
         final buf = Uint8List(3);
         cs.getRgb(fList, 0, buf);
         background = Util.makeHexColor(buf[0], buf[1], buf[2]);
@@ -367,9 +368,9 @@ class FunctionBasedShading extends BaseShading {
 
   final List<double>? bbox;
   final List<double> bounds;
-  final Uint8List? background;
-  final Float32List coords;
-  final Uint8List colors;
+  late final Uint8List? background;
+  late final Float32List coords;
+  late final Uint8List colors;
   final List<MeshFigure> figures;
 
   FunctionBasedShading(
@@ -381,9 +382,6 @@ class FunctionBasedShading extends BaseShading {
     LocalColorSpaceCache localColorSpaceCache,
   )   : bbox = lookupNormalRect(dict.getArray('BBox'), null)?.cast<double>(),
         bounds = List<double>.from(bboxInit),
-        background = null,
-        coords = Float32List(0),
-        colors = Uint8List(0),
         figures = [] {
     final cs = ColorSpaceUtils.parse(
       cs: dict.getRaw('CS') ?? dict.getRaw('ColorSpace'),
@@ -394,21 +392,32 @@ class FunctionBasedShading extends BaseShading {
       localColorSpaceCache: localColorSpaceCache,
     );
 
+    background = dict.has('Background')
+        ? cs.getRgb(
+            Float32List.fromList([
+              for (final c in dict.get('Background') as List)
+                (c as num).toDouble(),
+            ]),
+            0,
+          )
+        : null;
+
     final fnObj = dict.getRaw('Function');
     if (fnObj == null) {
       throw FormatError('FunctionBasedShading: missing /Function');
     }
     final dynamic fn = pdfFunctionFactory.create(fnObj, true);
 
-    final domain = (lookupRect(dict.getArray('Domain'), [0, 1, 0, 1]) as List)
-        .cast<num>();
+    final domain =
+        (lookupRect(dict.getArray('Domain'), [0, 1, 0, 1]) as List).cast<num>();
     final x0 = domain[0].toDouble();
     final x1 = domain[1].toDouble();
     final y0 = domain[2].toDouble();
     final y1 = domain[3].toDouble();
 
-    final matrix = (lookupMatrix(dict.getArray('Matrix'), IDENTITY_MATRIX) as List)
-        .cast<num>();
+    final matrix =
+        (lookupMatrix(dict.getArray('Matrix'), IDENTITY_MATRIX) as List)
+            .cast<num>();
 
     Util.axialAlignedBoundingBox([x0, y0, x1, y1], matrix, bounds);
 
@@ -460,6 +469,9 @@ class FunctionBasedShading extends BaseShading {
         colorOffset += 4;
       }
     }
+
+    coords = allocatedCoords;
+    colors = allocatedColors;
 
     final ps = List<int>.generate(totalVertices, (i) => i);
     figures.add(
@@ -690,8 +702,8 @@ class MeshShading extends BaseShading {
       bitsPerCoordinate: (dict.get('BitsPerCoordinate') as num?)?.toInt() ?? 8,
       bitsPerComponent: (dict.get('BitsPerComponent') as num?)?.toInt() ?? 8,
       bitsPerFlag: (dict.get('BitsPerFlag') as num?)?.toInt() ?? 2,
-      decode: (dict.getArray('Decode') as List? ?? [0, 1, 0, 1, 0, 1])
-          .cast<num>(),
+      decode:
+          (dict.getArray('Decode') as List? ?? [0, 1, 0, 1, 0, 1]).cast<num>(),
       colorFn: fn,
       colorSpace: cs,
       numComps: fn != null ? 1 : (cs.numComps ?? 3),
@@ -748,14 +760,13 @@ class MeshShading extends BaseShading {
           case 0:
             verticesLeft = 3;
             break;
+          // `ps.push(a, b)` upstream: both vertices are read before adding.
           case 1:
-            ps.add(ps[ps.length - 2]);
-            ps.add(ps[ps.length - 1]);
+            ps.addAll(<int>[ps[ps.length - 2], ps[ps.length - 1]]);
             verticesLeft = 1;
             break;
           case 2:
-            ps.add(ps[ps.length - 3]);
-            ps.add(ps[ps.length - 1]);
+            ps.addAll(<int>[ps[ps.length - 3], ps[ps.length - 1]]);
             verticesLeft = 1;
             break;
         }
@@ -814,40 +825,80 @@ class MeshShading extends BaseShading {
       }
       switch (f) {
         case 0:
-          ps[12] = pi + 3; ps[13] = pi + 4; ps[14] = pi + 5; ps[15] = pi + 6;
-          ps[8] = pi + 2; ps[11] = pi + 7;
-          ps[4] = pi + 1; ps[7] = pi + 8;
-          ps[0] = pi; ps[1] = pi + 11; ps[2] = pi + 10; ps[3] = pi + 9;
-          cs[2] = ci + 1; cs[3] = ci + 2;
-          cs[0] = ci; cs[1] = ci + 3;
+          ps[12] = pi + 3;
+          ps[13] = pi + 4;
+          ps[14] = pi + 5;
+          ps[15] = pi + 6;
+          ps[8] = pi + 2;
+          ps[11] = pi + 7;
+          ps[4] = pi + 1;
+          ps[7] = pi + 8;
+          ps[0] = pi;
+          ps[1] = pi + 11;
+          ps[2] = pi + 10;
+          ps[3] = pi + 9;
+          cs[2] = ci + 1;
+          cs[3] = ci + 2;
+          cs[0] = ci;
+          cs[1] = ci + 3;
           break;
         case 1:
           final tmp1 = ps[12], tmp2 = ps[13], tmp3 = ps[14], tmp4 = ps[15];
-          ps[12] = tmp4; ps[13] = pi + 0; ps[14] = pi + 1; ps[15] = pi + 2;
-          ps[8] = tmp3; ps[11] = pi + 3;
-          ps[4] = tmp2; ps[7] = pi + 4;
-          ps[0] = tmp1; ps[1] = pi + 7; ps[2] = pi + 6; ps[3] = pi + 5;
+          ps[12] = tmp4;
+          ps[13] = pi + 0;
+          ps[14] = pi + 1;
+          ps[15] = pi + 2;
+          ps[8] = tmp3;
+          ps[11] = pi + 3;
+          ps[4] = tmp2;
+          ps[7] = pi + 4;
+          ps[0] = tmp1;
+          ps[1] = pi + 7;
+          ps[2] = pi + 6;
+          ps[3] = pi + 5;
           final cTmp1 = cs[2], cTmp2 = cs[3];
-          cs[2] = cTmp2; cs[3] = ci;
-          cs[0] = cTmp1; cs[1] = ci + 1;
+          cs[2] = cTmp2;
+          cs[3] = ci;
+          cs[0] = cTmp1;
+          cs[1] = ci + 1;
           break;
         case 2:
           final tmp1 = ps[15], tmp2 = ps[11];
-          ps[12] = ps[3]; ps[13] = pi + 0; ps[14] = pi + 1; ps[15] = pi + 2;
-          ps[8] = ps[7]; ps[11] = pi + 3;
-          ps[4] = tmp2; ps[7] = pi + 4;
-          ps[0] = tmp1; ps[1] = pi + 7; ps[2] = pi + 6; ps[3] = pi + 5;
+          ps[12] = ps[3];
+          ps[13] = pi + 0;
+          ps[14] = pi + 1;
+          ps[15] = pi + 2;
+          ps[8] = ps[7];
+          ps[11] = pi + 3;
+          ps[4] = tmp2;
+          ps[7] = pi + 4;
+          ps[0] = tmp1;
+          ps[1] = pi + 7;
+          ps[2] = pi + 6;
+          ps[3] = pi + 5;
           final cTmp1 = cs[3];
-          cs[2] = cs[1]; cs[3] = ci;
-          cs[0] = cTmp1; cs[1] = ci + 1;
+          cs[2] = cs[1];
+          cs[3] = ci;
+          cs[0] = cTmp1;
+          cs[1] = ci + 1;
           break;
         case 3:
-          ps[12] = ps[0]; ps[13] = pi + 0; ps[14] = pi + 1; ps[15] = pi + 2;
-          ps[8] = ps[1]; ps[11] = pi + 3;
-          ps[4] = ps[2]; ps[7] = pi + 4;
-          ps[0] = ps[3]; ps[1] = pi + 7; ps[2] = pi + 6; ps[3] = pi + 5;
-          cs[2] = cs[0]; cs[3] = ci;
-          cs[0] = cs[1]; cs[1] = ci + 1;
+          ps[12] = ps[0];
+          ps[13] = pi + 0;
+          ps[14] = pi + 1;
+          ps[15] = pi + 2;
+          ps[8] = ps[1];
+          ps[11] = pi + 3;
+          ps[4] = ps[2];
+          ps[7] = pi + 4;
+          ps[0] = ps[3];
+          ps[1] = pi + 7;
+          ps[2] = pi + 6;
+          ps[3] = pi + 5;
+          cs[2] = cs[0];
+          cs[3] = ci;
+          cs[0] = cs[1];
+          cs[1] = ci + 1;
           break;
       }
       ps[5] = rawCoords.length;
@@ -941,40 +992,96 @@ class MeshShading extends BaseShading {
       }
       switch (f) {
         case 0:
-          ps[12] = pi + 3; ps[13] = pi + 4; ps[14] = pi + 5; ps[15] = pi + 6;
-          ps[8] = pi + 2; ps[9] = pi + 13; ps[10] = pi + 14; ps[11] = pi + 7;
-          ps[4] = pi + 1; ps[5] = pi + 12; ps[6] = pi + 15; ps[7] = pi + 8;
-          ps[0] = pi; ps[1] = pi + 11; ps[2] = pi + 10; ps[3] = pi + 9;
-          cs[2] = ci + 1; cs[3] = ci + 2;
-          cs[0] = ci; cs[1] = ci + 3;
+          ps[12] = pi + 3;
+          ps[13] = pi + 4;
+          ps[14] = pi + 5;
+          ps[15] = pi + 6;
+          ps[8] = pi + 2;
+          ps[9] = pi + 13;
+          ps[10] = pi + 14;
+          ps[11] = pi + 7;
+          ps[4] = pi + 1;
+          ps[5] = pi + 12;
+          ps[6] = pi + 15;
+          ps[7] = pi + 8;
+          ps[0] = pi;
+          ps[1] = pi + 11;
+          ps[2] = pi + 10;
+          ps[3] = pi + 9;
+          cs[2] = ci + 1;
+          cs[3] = ci + 2;
+          cs[0] = ci;
+          cs[1] = ci + 3;
           break;
         case 1:
           final tmp1 = ps[12], tmp2 = ps[13], tmp3 = ps[14], tmp4 = ps[15];
-          ps[12] = tmp4; ps[13] = pi + 0; ps[14] = pi + 1; ps[15] = pi + 2;
-          ps[8] = tmp3; ps[9] = pi + 9; ps[10] = pi + 10; ps[11] = pi + 3;
-          ps[4] = tmp2; ps[5] = pi + 8; ps[6] = pi + 11; ps[7] = pi + 4;
-          ps[0] = tmp1; ps[1] = pi + 7; ps[2] = pi + 6; ps[3] = pi + 5;
+          ps[12] = tmp4;
+          ps[13] = pi + 0;
+          ps[14] = pi + 1;
+          ps[15] = pi + 2;
+          ps[8] = tmp3;
+          ps[9] = pi + 9;
+          ps[10] = pi + 10;
+          ps[11] = pi + 3;
+          ps[4] = tmp2;
+          ps[5] = pi + 8;
+          ps[6] = pi + 11;
+          ps[7] = pi + 4;
+          ps[0] = tmp1;
+          ps[1] = pi + 7;
+          ps[2] = pi + 6;
+          ps[3] = pi + 5;
           final cTmp1 = cs[2], cTmp2 = cs[3];
-          cs[2] = cTmp2; cs[3] = ci;
-          cs[0] = cTmp1; cs[1] = ci + 1;
+          cs[2] = cTmp2;
+          cs[3] = ci;
+          cs[0] = cTmp1;
+          cs[1] = ci + 1;
           break;
         case 2:
           final tmp1 = ps[15], tmp2 = ps[11];
-          ps[12] = ps[3]; ps[13] = pi + 0; ps[14] = pi + 1; ps[15] = pi + 2;
-          ps[8] = ps[7]; ps[9] = pi + 9; ps[10] = pi + 10; ps[11] = pi + 3;
-          ps[4] = tmp2; ps[5] = pi + 8; ps[6] = pi + 11; ps[7] = pi + 4;
-          ps[0] = tmp1; ps[1] = pi + 7; ps[2] = pi + 6; ps[3] = pi + 5;
+          ps[12] = ps[3];
+          ps[13] = pi + 0;
+          ps[14] = pi + 1;
+          ps[15] = pi + 2;
+          ps[8] = ps[7];
+          ps[9] = pi + 9;
+          ps[10] = pi + 10;
+          ps[11] = pi + 3;
+          ps[4] = tmp2;
+          ps[5] = pi + 8;
+          ps[6] = pi + 11;
+          ps[7] = pi + 4;
+          ps[0] = tmp1;
+          ps[1] = pi + 7;
+          ps[2] = pi + 6;
+          ps[3] = pi + 5;
           final cTmp1 = cs[3];
-          cs[2] = cs[1]; cs[3] = ci;
-          cs[0] = cTmp1; cs[1] = ci + 1;
+          cs[2] = cs[1];
+          cs[3] = ci;
+          cs[0] = cTmp1;
+          cs[1] = ci + 1;
           break;
         case 3:
-          ps[12] = ps[0]; ps[13] = pi + 0; ps[14] = pi + 1; ps[15] = pi + 2;
-          ps[8] = ps[1]; ps[9] = pi + 9; ps[10] = pi + 10; ps[11] = pi + 3;
-          ps[4] = ps[2]; ps[5] = pi + 8; ps[6] = pi + 11; ps[7] = pi + 4;
-          ps[0] = ps[3]; ps[1] = pi + 7; ps[2] = pi + 6; ps[3] = pi + 5;
-          cs[2] = cs[0]; cs[3] = ci;
-          cs[0] = cs[1]; cs[1] = ci + 1;
+          ps[12] = ps[0];
+          ps[13] = pi + 0;
+          ps[14] = pi + 1;
+          ps[15] = pi + 2;
+          ps[8] = ps[1];
+          ps[9] = pi + 9;
+          ps[10] = pi + 10;
+          ps[11] = pi + 3;
+          ps[4] = ps[2];
+          ps[5] = pi + 8;
+          ps[6] = pi + 11;
+          ps[7] = pi + 4;
+          ps[0] = ps[3];
+          ps[1] = pi + 7;
+          ps[2] = pi + 6;
+          ps[3] = pi + 5;
+          cs[2] = cs[0];
+          cs[3] = ci;
+          cs[0] = cs[1];
+          cs[1] = ci + 1;
           break;
       }
       figures.add(
@@ -1170,8 +1277,9 @@ List<dynamic> getTilingPatternIR(
   dynamic color, [
   bool needsIsolation = true,
 ]) {
-  final matrix = (lookupMatrix(dict.getArray('Matrix'), IDENTITY_MATRIX) as List)
-      .cast<num>();
+  final matrix =
+      (lookupMatrix(dict.getArray('Matrix'), IDENTITY_MATRIX) as List)
+          .cast<num>();
   final bbox = lookupNormalRect(dict.getArray('BBox'), null)?.cast<double>();
   if (bbox == null || bbox[2] - bbox[0] == 0 || bbox[3] - bbox[1] == 0) {
     throw FormatError('Invalid getTilingPatternIR /BBox array.');

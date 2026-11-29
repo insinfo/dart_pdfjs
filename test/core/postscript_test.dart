@@ -1,8 +1,8 @@
 // Reference-derived tests for PDF Type 4 PostScript functions.
 
-import 'package:pdfjs/src/core/postscript/ast.dart';
-import 'package:pdfjs/src/core/postscript/evaluator.dart';
-import 'package:pdfjs/src/core/postscript/lexer.dart';
+import 'package:dart_pdfjs/src/core/postscript/ast.dart';
+import 'package:dart_pdfjs/src/core/postscript/evaluator.dart';
+import 'package:dart_pdfjs/src/core/postscript/lexer.dart';
 import 'package:test/test.dart';
 
 List<double> evaluate(

@@ -1,6 +1,6 @@
-import 'package:pdfjs/src/core/core_utils.dart';
-import 'package:pdfjs/src/core/object_loader.dart';
-import 'package:pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/core_utils.dart';
+import 'package:dart_pdfjs/src/core/object_loader.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
 import 'package:test/test.dart';
 
 class MockStreamManager {

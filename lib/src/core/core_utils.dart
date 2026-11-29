@@ -4,6 +4,7 @@
 import 'dart:typed_data';
 import 'dart:math' as math;
 
+import '../shared/js_compat.dart';
 import '../shared/util.dart';
 import 'primitives.dart';
 import 'base_stream.dart';
@@ -505,15 +506,16 @@ bool validateCSSFont(Map<String, dynamic> cssFontInfo) {
     return false;
   }
 
-  final weight = fontWeight?.toString() ?? "";
+  // JavaScript string conversions: `700` (and `700.0`) must give "700".
+  final weight = jsTruthy(fontWeight) ? jsToString(fontWeight) : "";
   cssFontInfo['fontWeight'] = CSS_FONT_WEIGHT_VALUES.contains(weight)
       ? weight
       : DEFAULT_CSS_FONT_WEIGHT;
 
-  final angle = double.tryParse(italicAngle?.toString() ?? '');
-  cssFontInfo['italicAngle'] = (angle == null || angle < -90 || angle > 90)
+  final angle = jsParseFloat(jsToString(italicAngle));
+  cssFontInfo['italicAngle'] = angle.isNaN || angle < -90 || angle > 90
       ? DEFAULT_CSS_FONT_OBLIQUE
-      : italicAngle.toString();
+      : jsToString(italicAngle);
 
   return true;
 }

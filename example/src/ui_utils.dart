@@ -627,3 +627,12 @@ void toggleExpandedBtn(web.HTMLElement button, bool toggle,
 
 /// Dart doubles already use the f64 behavior of Chromium/Safari CSS calc.
 double calcRound(num value) => value.toDouble();
+
+/// Formats a number the way JavaScript's `String(number)` does for the
+/// common cases used in CSS values and custom properties.
+String cssNumber(num value) {
+  if (value == value.roundToDouble() && value.abs() < 1e21) {
+    return value.toInt().toString();
+  }
+  return value.toString();
+}

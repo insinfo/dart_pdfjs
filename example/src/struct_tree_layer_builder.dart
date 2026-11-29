@@ -4,11 +4,12 @@
 
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/display/display_utils.dart';
+import 'package:dart_pdfjs/src/display/display_utils.dart';
 import 'package:web/web.dart' as web;
 
 import 'layer_page_adapter.dart';
 import 'ui_utils.dart';
+import 'package:dart_pdfjs/pdfjs_web.dart' show EditorStructTreeLayer;
 
 const _mathMlNamespace = 'http://www.w3.org/1998/Math/MathML';
 const _roles = <String, String?>{
@@ -84,7 +85,7 @@ const _mathElements = <String>{
 };
 
 /// Builds an accessibility tree for a tagged PDF page.
-final class StructTreeLayerBuilder {
+final class StructTreeLayerBuilder implements EditorStructTreeLayer {
   StructTreeLayerBuilder(this.pdfPage, this.rawDims)
       : _treeSource = pdfPage.getStructTree();
 

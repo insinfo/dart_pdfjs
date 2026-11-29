@@ -1,6 +1,6 @@
-import 'package:pdfjs/src/core/function.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/function.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -67,5 +67,18 @@ void main() {
       fn([7.0], 0, dest, 0);
       expect(dest[0], closeTo(70.0, 0.001));
     });
+  });
+
+  test('caches functions of fetched dictionaries by object id', () {
+    final dict = Dict(null)
+      ..set('FunctionType', 2)
+      ..set('Domain', [0, 1])
+      ..set('C0', [0])
+      ..set('C1', [1])
+      ..set('N', 1)
+      ..objId = '7R';
+    final factory = PDFFunctionFactory(xref: null);
+    final fn = factory.create(dict);
+    expect(identical(factory.create(dict), fn), isTrue);
   });
 }

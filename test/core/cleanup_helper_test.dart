@@ -1,7 +1,7 @@
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/cleanup_helper.dart';
-import 'package:pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/cleanup_helper.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
 
 void main() {
   group('clearGlobalCaches', () {

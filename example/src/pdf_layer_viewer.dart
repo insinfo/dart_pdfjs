@@ -4,7 +4,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/display/optional_content_config.dart';
+import 'package:dart_pdfjs/src/display/optional_content_config.dart';
 import 'package:web/web.dart' as web;
 
 import 'base_tree_viewer.dart';

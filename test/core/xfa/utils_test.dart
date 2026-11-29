@@ -1,4 +1,5 @@
-import 'package:pdfjs/src/core/xfa/utils.dart';
+import 'package:dart_pdfjs/src/core/xfa/utils.dart';
+import 'package:dart_pdfjs/src/core/xfa/xfa_object.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -70,11 +71,11 @@ void main() {
     test('HTMLResult exposes reusable sentinels and factories', () {
       expect(identical(HTMLResult.FAILURE, HTMLResult.FAILURE), isTrue);
       expect(HTMLResult.EMPTY.success, isTrue);
-      final broken = HTMLResult.fromBreakNode(Object());
+      final broken = HTMLResult.fromBreakNode(XFAObject(0, 'node'));
       expect(broken.isBreak(), isTrue);
-      final successful = HTMLResult.withSuccess('node', [1, 2, 3, 4]);
+      final successful = HTMLResult.withSuccess({'name': 'node'}, [1, 2, 3, 4]);
       expect(successful.success, isTrue);
-      expect(successful.html, 'node');
+      expect(successful.html, {'name': 'node'});
     });
   });
 }

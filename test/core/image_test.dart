@@ -2,10 +2,10 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/image.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/image.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 
 class _FakeXRef {

@@ -19,7 +19,10 @@ class XRefInfo {
   final List<dynamic>? fileIds;
   final Ref? rootRef;
   final Ref? infoRef;
-  final Ref? encryptRef;
+
+  /// The `Encrypt` entry of the trailer: usually a [Ref], but, as in pdf.js
+  /// (`trailer.getRaw("Encrypt")`), it can also be an inline [Dict].
+  final Object? encryptRef;
   final String? filename;
   final Map<dynamic, dynamic>? infoMap;
   final int? time;
@@ -47,7 +50,7 @@ class XRefInfo {
         fileIds: info['fileIds'] as List<dynamic>?,
         rootRef: info['rootRef'] as Ref?,
         infoRef: info['infoRef'] as Ref?,
-        encryptRef: info['encryptRef'] as Ref?,
+        encryptRef: info['encryptRef'],
         filename: info['filename'] as String?,
         infoMap: (info['infoMap'] is Map)
             ? info['infoMap'] as Map<dynamic, dynamic>
@@ -167,9 +170,7 @@ Future<void> writeStream(
                 ? [Name.get('FlateDecode'), ...filter]
                 : [Name.get('FlateDecode'), filter];
             if (params != null) {
-              newParams = params is List
-                  ? [null, ...params]
-                  : [null, params];
+              newParams = params is List ? [null, ...params] : [null, params];
             }
           }
           if (newFilter != null) {
@@ -338,7 +339,8 @@ void updateAcroform({
     warn('XFA - Cannot save it');
   }
 
-  if (!needAppearances && (!hasXfa || xfaDatasetsRef == null || hasXfaDatasetsEntry)) {
+  if (!needAppearances &&
+      (!hasXfa || xfaDatasetsRef == null || hasXfaDatasetsEntry)) {
     return;
   }
 
@@ -350,7 +352,8 @@ void updateAcroform({
 
   if (hasXfa && !hasXfaDatasetsEntry) {
     final rawXfa = acroForm.get('XFA');
-    final List<dynamic> newXfa = rawXfa is List ? List<dynamic>.from(rawXfa) : <dynamic>[];
+    final List<dynamic> newXfa =
+        rawXfa is List ? List<dynamic>.from(rawXfa) : <dynamic>[];
     newXfa.insert(2, 'datasets');
     newXfa.insert(3, xfaDatasetsRef);
     dict.set('XFA', newXfa);
@@ -375,7 +378,8 @@ void updateXFA({
     return;
   }
   if (xfaData == null) {
-    final dynamic datasets = xref != null ? (xref as dynamic).fetchIfRef(xfaDatasetsRef) : null;
+    final dynamic datasets =
+        xref != null ? (xref as dynamic).fetchIfRef(xfaDatasetsRef) : null;
     final String str = datasets is BaseStream
         ? datasets.getString()
         : (datasets != null ? datasets.toString() : '');
@@ -496,8 +500,10 @@ Future<void> getXRefTable(
     final ref = entry.ref;
     final data = entry.data;
 
-    if (indexesPosition < indexes.length && ref.num == indexes[indexesPosition]) {
-      buffer.add('${indexes[indexesPosition]} ${indexes[indexesPosition + 1]}\n');
+    if (indexesPosition < indexes.length &&
+        ref.num == indexes[indexesPosition]) {
+      buffer
+          .add('${indexes[indexesPosition]} ${indexes[indexesPosition + 1]}\n');
       indexesPosition += 2;
     }
 
@@ -624,7 +630,8 @@ Future<Uint8List> incrementalUpdate({
   final newRefs = await writeChanges(changes, xref, buffer);
 
   var baseOffset = originalData.length;
-  final int? lastByte = originalData.isNotEmpty ? originalData[originalData.length - 1] : null;
+  final int? lastByte =
+      originalData.isNotEmpty ? originalData[originalData.length - 1] : null;
   if (lastByte != 0x0a && lastByte != 0x0d) {
     // Avoid concatenating %%EOF with an object definition.
     buffer.add('\n');

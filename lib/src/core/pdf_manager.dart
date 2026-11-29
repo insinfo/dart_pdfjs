@@ -8,10 +8,14 @@ import '../shared/util.dart';
 import 'base_stream.dart';
 import 'chunked_stream.dart';
 import 'core_utils.dart';
+import 'function.dart';
+import 'icc_colorspace.dart';
 import 'image_resizer.dart';
+import 'jbig2_ccittfax_wasm.dart';
 import 'jpeg_stream.dart';
 import 'jpx.dart';
 import 'operator_list.dart';
+import 'pdf_manager_properties.dart';
 import 'stream.dart';
 
 String? _parseDocBaseUrl(String? url) {
@@ -63,6 +67,21 @@ abstract class BasePdfManager {
       useWasm: evaluatorOptions['useWasm'] ?? false,
       useWorkerFetch: evaluatorOptions['useWorkerFetch'] ?? true,
       wasmUrl: evaluatorOptions['wasmUrl'],
+    );
+    IccColorSpace.setOptions(
+      useWasm: evaluatorOptions['useWasm'] as bool? ?? true,
+      useWorkerFetch: evaluatorOptions['useWorkerFetch'] as bool? ?? true,
+      wasmUrl: evaluatorOptions['wasmUrl'] as String?,
+    );
+    CmykICCBasedCS.setOptions(iccUrl: evaluatorOptions['iccUrl'] as String?);
+    JBig2CCITTFaxWasmImage.setOptions(
+      handler: handler,
+      useWasm: evaluatorOptions['useWasm'] as bool? ?? true,
+      useWorkerFetch: evaluatorOptions['useWorkerFetch'] as bool? ?? true,
+      wasmUrl: evaluatorOptions['wasmUrl'] as String?,
+    );
+    PDFFunctionFactory.setOptions(
+      useWasm: evaluatorOptions['useWasm'] as bool? ?? true,
     );
   }
 
@@ -158,6 +177,12 @@ class LocalPdfManager extends BasePdfManager {
       }
       return val;
     }
+    if (propOrAction is String) {
+      final resolved = resolveCoreProperty(obj, propOrAction, args);
+      if (!identical(resolved, unknownCoreObject)) {
+        return await resolved;
+      }
+    }
     // Dynamic property access if string
     try {
       final dynamic dObj = obj;
@@ -233,6 +258,12 @@ class NetworkPdfManager extends BasePdfManager {
           return await Function.apply(val, args ?? const []);
         }
         return val;
+      }
+      if (propOrAction is String) {
+        final resolved = resolveCoreProperty(obj, propOrAction, args);
+        if (!identical(resolved, unknownCoreObject)) {
+          return await resolved;
+        }
       }
       final dynamic dObj = obj;
       final val = dObj[propOrAction];

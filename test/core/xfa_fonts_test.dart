@@ -1,5 +1,5 @@
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/xfa_fonts.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/xfa_fonts.dart';
 import 'package:test/test.dart';
 
 void main() {

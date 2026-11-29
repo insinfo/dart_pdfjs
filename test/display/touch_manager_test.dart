@@ -1,7 +1,7 @@
 @TestOn('browser')
 library;
 
-import 'package:pdfjs/src/display/touch_manager.dart';
+import 'package:dart_pdfjs/src/display/touch_manager.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

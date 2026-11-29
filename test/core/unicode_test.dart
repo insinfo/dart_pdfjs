@@ -2,8 +2,8 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'package:test/test.dart';
-import 'package:pdfjs/src/core/glyphlist.dart';
-import 'package:pdfjs/src/core/unicode.dart';
+import 'package:dart_pdfjs/src/core/glyphlist.dart';
+import 'package:dart_pdfjs/src/core/unicode.dart';
 
 void main() {
   group('unicode', () {

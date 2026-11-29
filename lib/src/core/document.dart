@@ -5,20 +5,28 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../shared/util.dart';
+import 'annotation.dart';
 import 'base_stream.dart';
 import 'calculate_md5.dart';
 import 'catalog.dart';
 import 'cleanup_helper.dart';
 import 'core_utils.dart';
+import 'dataset_reader.dart';
 import 'decode_stream.dart';
 import 'evaluator.dart';
+import 'intersector.dart';
 import 'object_loader.dart';
 import 'operator_list.dart';
 import 'parser.dart';
 import 'pdf_manager.dart';
 import 'primitives.dart';
+import 'struct_tree.dart';
 import 'stream.dart';
 import 'xfa/factory.dart';
+import 'xfa/fonts.dart' show XFAPdfFont;
+import 'xfa/xfa_object.dart' show XFAHtml;
+import 'xfa_fonts.dart';
+import 'xfa_pdf_font.dart';
 import 'xref.dart';
 
 const List<num> LETTER_SIZE_MEDIABOX = [0, 0, 612, 792];
@@ -80,15 +88,35 @@ bool find(BaseStream stream, List<int> signature,
   return false;
 }
 
-class PageLocalIdFactory {
+class PageLocalIdFactory implements LocalIdFactory {
   final int pageIndex;
   final Ref? ref;
+  final PDFGlobalIdFactory? globalIdFactory;
   int _objCounter = 0;
+  int _fontCounter = 0;
 
-  PageLocalIdFactory(this.pageIndex, this.ref);
+  PageLocalIdFactory(this.pageIndex, this.ref, [this.globalIdFactory]);
 
+  @override
   String createObjId() => 'p${pageIndex}_${++_objCounter}';
+  @override
   String getPageObjId() => ref != null ? 'p${ref.toString()}' : 'p$pageIndex';
+  // Font ids and the document id are shared by all the pages of a document.
+  @override
+  String getDocId() => globalIdFactory?.getDocId() ?? 'g_p$pageIndex';
+  @override
+  String createFontId() =>
+      globalIdFactory?.createFontId() ?? 'f${++_fontCounter}';
+}
+
+/// The operator list of a page: upstream sends [separateAnnots] with the last
+/// chunk of the operator list.
+class PageOperatorList extends OperatorList {
+  PageOperatorList([super.intent, super.streamSink]);
+
+  /// Whether some annotations are rendered in the annotation layer (`form`)
+  /// or in their own canvas (`canvas`).
+  Map<String, bool>? separateAnnots;
 }
 
 class Page {
@@ -126,7 +154,11 @@ class Page {
     this.nonBlendModesSet,
     this.xfaFactory,
   })  : evaluatorOptions = pdfManager.evaluatorOptions,
-        _localIdFactory = PageLocalIdFactory(pageIndex, ref);
+        _localIdFactory = PageLocalIdFactory(
+          pageIndex,
+          ref,
+          globalIdFactory is PDFGlobalIdFactory ? globalIdFactory : null,
+        );
 
   PartialEvaluator _createPartialEvaluator(dynamic handler,
       [int? customPageIndex]) {
@@ -173,8 +205,9 @@ class Page {
   }
 
   List<num>? getBoundingBox(String name) {
-    if (xfaData != null && xfaData!['bbox'] != null) {
-      return (xfaData!['bbox'] as List).cast<num>();
+    final xfaData = this.xfaData;
+    if (xfaData != null) {
+      return (xfaData['bbox'] as List<num>?)?.toList();
     }
     final raw = _getInheritableProperty(name, true);
     final box = lookupNormalRect(raw is List ? raw : null, null);
@@ -295,6 +328,152 @@ class Page {
     await ObjectLoader.load(resources, keys, xref);
   }
 
+  /// Replaces the `id` of the (modified or deleted) existing annotations by
+  /// their reference (`#replaceIdByRef` upstream).
+  Future<void> _replaceIdByRef(
+    List<Map<String, dynamic>> annotations,
+    // A `RefSetCache` or a `RefSet` upstream.
+    void Function(Ref ref) addDeletedAnnotation,
+    RefSet? existingAnnotations,
+  ) async {
+    final promises = <Future<void>>[];
+    for (final annotation in annotations) {
+      final id = annotation['id'];
+      if (id is String && id.isNotEmpty) {
+        final ref = Ref.fromString(id);
+        if (ref == null) {
+          warn('A non-linked annotation cannot be modified: $id');
+          continue;
+        }
+        if (annotation['deleted'] == true) {
+          addDeletedAnnotation(ref);
+          final popupRefStr = annotation['popupRef'];
+          if (popupRefStr is String) {
+            final popupRef = Ref.fromString(popupRefStr);
+            if (popupRef != null) {
+              addDeletedAnnotation(popupRef);
+            }
+          }
+          continue;
+        }
+        final popup = annotation['popup'];
+        if (popup is Map && popup['deleted'] == true) {
+          final popupRefStr = annotation['popupRef'];
+          final popupRef =
+              popupRefStr is String ? Ref.fromString(popupRefStr) : null;
+          if (popupRef != null) {
+            addDeletedAnnotation(popupRef);
+          }
+        }
+        existingAnnotations?.put(ref);
+        annotation['ref'] = ref;
+        promises.add(
+          xref.fetchAsync(ref).then((obj) {
+            if (obj is Dict) {
+              annotation['oldAnnotation'] = obj.clone();
+            }
+          }, onError: (Object _) {
+            warn('Cannot fetch `oldAnnotation` for: $ref.');
+          }),
+        );
+        annotation.remove('id');
+      }
+    }
+    await Future.wait(promises);
+  }
+
+  Future<void> saveNewAnnotations(
+    dynamic handler,
+    dynamic task,
+    List<Map<String, dynamic>> annotations,
+    Map<String, Future<StampImage>>? imagePromises,
+    RefSetCache changes,
+  ) async {
+    if (xfaFactory != null) {
+      throw StateError('XFA: Cannot save new annotations.');
+    }
+    final partialEvaluator = _createPartialEvaluator(handler);
+
+    final deletedAnnotations = RefSetCache();
+    final existingAnnotations = RefSet();
+    await _replaceIdByRef(
+      annotations,
+      (ref) => deletedAnnotations.put(ref, ref),
+      existingAnnotations,
+    );
+
+    final annotationsArray = this
+        .annotations
+        .where((a) => !(a is Ref && deletedAnnotations.has(a)))
+        .toList();
+    final newData = await AnnotationFactory.saveNewAnnotations(
+      partialEvaluator,
+      xref,
+      task,
+      annotations,
+      imagePromises,
+      changes,
+    );
+
+    for (final entry in newData['annotations']!) {
+      final ref = entry['ref'];
+      // Don't add an existing annotation ref to the annotations array.
+      if (ref is Ref && !existingAnnotations.has(ref)) {
+        annotationsArray.add(ref);
+      }
+    }
+
+    final dict = pageDict.clone();
+    dict.set('Annots', annotationsArray);
+    changes.put(ref, <String, dynamic>{'data': dict});
+
+    for (final deletedRef in deletedAnnotations.keys()) {
+      changes.put(deletedRef, <String, dynamic>{'data': null});
+    }
+  }
+
+  Future<List<void>> save(
+    dynamic handler,
+    dynamic task,
+    AnnotationStorageMap? annotationStorage,
+    RefSetCache changes,
+  ) async {
+    final partialEvaluator = _createPartialEvaluator(handler);
+
+    // Fetch the page's annotations and save the content
+    // in case of interactive form fields.
+    final annotations = await parsedAnnotations;
+
+    final promises = <Future<void>>[];
+    for (final annotation in annotations) {
+      promises.add(
+        annotation
+            .save(partialEvaluator, task, annotationStorage, changes)
+            .catchError((Object reason) {
+          warn(
+            'save - ignoring annotation data during '
+            '"${_taskName(task)}" task: "$reason".',
+          );
+        }),
+      );
+    }
+    return Future.wait(promises);
+  }
+
+  static String _taskName(dynamic task) {
+    try {
+      return '${task?.name}';
+    } on NoSuchMethodError {
+      return '';
+    }
+  }
+
+  /// Renders the page content and, depending on the [intent], its
+  /// annotations.
+  ///
+  /// Upstream flushes the operator list here; in this port the caller (the
+  /// worker) flushes it, the annotations data that upstream sends with the
+  /// last chunk is available as [PageOperatorList.separateAnnots].
   Future<OperatorList> getOperatorList({
     dynamic handler,
     dynamic sink,
@@ -305,19 +484,221 @@ class Page {
     dynamic annotationStorage,
     dynamic modifiedIds,
   }) async {
-    final operatorList = OperatorList((intent as int?) ?? 0, sink);
-    await getContentStream();
-    await loadResources(RESOURCES_KEYS_OPERATOR_LIST);
+    final intentFlags = (intent as num?)?.toInt() ?? 0;
+    final storage = annotationStorage is Map
+        ? annotationStorage.cast<String, dynamic>()
+        : null;
+    final modified =
+        modifiedIds is Iterable ? modifiedIds.map((id) => '$id').toSet() : null;
+    final contentStreamPromise = getContentStream();
+    final resourcesPromise = loadResources(RESOURCES_KEYS_OPERATOR_LIST);
 
     final partialEvaluator =
         _createPartialEvaluator(handler, customPageIndex ?? pageIndex);
-    await partialEvaluator.getOperatorList(
-      contentStream: await getContentStream(),
-      executionContext: this,
-      operatorList: operatorList,
-      resources: resources,
+
+    final newAnnotsByPage =
+        xfaFactory == null ? getNewAnnotationsMap(storage) : null;
+    final newAnnots = newAnnotsByPage?[pageIndex];
+    Future<List<Annotation>?> newAnnotationsPromise = Future.value(null);
+    RefSet? deletedAnnotations;
+
+    if (newAnnots != null) {
+      final annotationGlobalsPromise =
+          pdfManager.ensureDoc('annotationGlobals');
+      Map<String, Future<StampImage>>? imagePromises;
+
+      // An annotation can contain a reference to a bitmap, but this bitmap
+      // is defined in another annotation. So we need to find this annotation
+      // and generate the bitmap.
+      final missingBitmaps = <String>{};
+      for (final annotation in newAnnots) {
+        final bitmapId = annotation['bitmapId'];
+        if (bitmapId != null && annotation['bitmap'] == null) {
+          missingBitmaps.add('$bitmapId');
+        }
+      }
+
+      final isOffscreenCanvasSupported =
+          evaluatorOptions['isOffscreenCanvasSupported'] == true;
+      if (missingBitmaps.isNotEmpty) {
+        final annotationWithBitmaps = List<Map<String, dynamic>>.of(newAnnots);
+        for (final entry in storage!.entries) {
+          if (!entry.key.startsWith(annotationEditorPrefix)) {
+            continue;
+          }
+          final annotation = entry.value;
+          if (annotation is Map &&
+              annotation['bitmap'] != null &&
+              missingBitmaps.contains('${annotation['bitmapId']}')) {
+            annotationWithBitmaps.add(annotation.cast<String, dynamic>());
+          }
+        }
+        // The array annotationWithBitmaps cannot be empty: the check above
+        // makes sure to have at least one annotation containing the bitmap.
+        imagePromises = AnnotationFactory.generateImages(
+          annotationWithBitmaps,
+          xref,
+          isOffscreenCanvasSupported,
+        );
+      } else {
+        imagePromises = AnnotationFactory.generateImages(
+          newAnnots,
+          xref,
+          isOffscreenCanvasSupported,
+        );
+      }
+
+      final deleted = deletedAnnotations = RefSet();
+
+      newAnnotationsPromise = Future.wait<dynamic>([
+        annotationGlobalsPromise,
+        _replaceIdByRef(newAnnots, deleted.put, null),
+      ]).then((results) {
+        final annotationGlobals = results[0];
+        if (annotationGlobals is! AnnotationGlobals) {
+          return null;
+        }
+
+        return AnnotationFactory.printNewAnnotations(
+          annotationGlobals,
+          partialEvaluator,
+          task,
+          newAnnots,
+          imagePromises,
+        );
+      });
+    }
+
+    final pageListPromise = Future.wait<dynamic>([
+      contentStreamPromise,
+      resourcesPromise,
+    ]).then((results) async {
+      final contentStream = results[0] as BaseStream;
+      final resources = await _getMergedResources(
+        contentStream.dict,
+        RESOURCES_KEYS_OPERATOR_LIST,
+      );
+      final opList = PageOperatorList(intentFlags, sink);
+      if (handler != null) {
+        handler.send('StartRenderPage', <String, dynamic>{
+          'transparency':
+              partialEvaluator.hasBlendModes(resources, nonBlendModesSet),
+          'pageIndex': pageIndex,
+          'cacheKey': cacheKey,
+        });
+      }
+
+      await partialEvaluator.getOperatorList(
+        stream: contentStream,
+        task: task,
+        resources: resources,
+        operatorList: opList,
+      );
+      return opList;
+    });
+
+    // Fetch the page's annotations and add their operator lists to the
+    // page's operator list to render them.
+    final pageOpList = await pageListPromise;
+    var annotations = await parsedAnnotations;
+    final newAnnotations = await newAnnotationsPromise;
+
+    if (newAnnotations != null) {
+      // Some annotations can already exist (if it has the refToReplace
+      // property). In this case, we replace the old annotation by the new one.
+      annotations = annotations
+          .where((a) => !(a.ref != null && deletedAnnotations!.has(a.ref)))
+          .toList();
+      final remaining = List<Annotation>.of(newAnnotations);
+      for (var i = 0, ii = remaining.length; i < ii; i++) {
+        final newAnnotation = remaining[i];
+        final refToReplace = newAnnotation.refToReplace;
+        if (refToReplace != null) {
+          final j = annotations.indexWhere(
+            (a) => a.ref != null && isRefsEqual(a.ref, refToReplace),
+          );
+          if (j >= 0) {
+            annotations[j] = newAnnotation;
+            remaining.removeAt(i--);
+            ii--;
+          }
+        }
+      }
+      annotations = <Annotation>[...annotations, ...remaining];
+    }
+    if (annotations.isEmpty ||
+        intentFlags & RenderingIntentFlag.annotationsDisable != 0) {
+      return pageOpList;
+    }
+    final renderForms = intentFlags & RenderingIntentFlag.annotationsForms != 0,
+        isEditing = intentFlags & RenderingIntentFlag.isEditing != 0,
+        intentAny = intentFlags & RenderingIntentFlag.any != 0,
+        intentDisplay = intentFlags & RenderingIntentFlag.display != 0,
+        intentPrint = intentFlags & RenderingIntentFlag.print != 0;
+
+    // Collect the operator list promises for the annotations. Each promise
+    // is resolved with the complete operator list for a single annotation.
+    final opListPromises = <Future<AnnotationOperatorList>>[];
+    for (final annotation in annotations) {
+      if (intentAny ||
+          (intentDisplay &&
+              annotation.mustBeViewed(storage, renderForms) &&
+              annotation.mustBeViewedWhenEditing(isEditing, modified)) ||
+          (intentPrint && annotation.mustBePrinted(storage))) {
+        opListPromises.add(
+          annotation
+              .getOperatorList(partialEvaluator, task, intentFlags, storage)
+              .catchError((Object reason) {
+            warn(
+              'getOperatorList - ignoring annotation data during '
+              '"${_taskName(task)}" task: "$reason".',
+            );
+            return (
+              opList: null,
+              separateForm: false,
+              separateCanvas: false,
+            ) as AnnotationOperatorList;
+          }),
+        );
+      }
+    }
+
+    final opLists = await Future.wait(opListPromises);
+    var form = false, canvas = false;
+
+    for (final result in opLists) {
+      final opList = result.opList;
+      if (opList != null) {
+        pageOpList.addOpList(opList);
+      } else {
+        warn('addOpList - ignoring invalid "opList" parameter.');
+      }
+
+      form = form || result.separateForm;
+      canvas = canvas || result.separateCanvas;
+    }
+    pageOpList.separateAnnots = <String, bool>{'form': form, 'canvas': canvas};
+    return pageOpList;
+  }
+
+  /// In rare cases /Resources are also found in the /Contents stream-dict,
+  /// in addition to in the /Page dict, hence we need to prefer those when
+  /// available (see issue18894.pdf).
+  Future<Dict> _getMergedResources(
+      dynamic streamDict, List<String> keys) async {
+    final localResources =
+        streamDict is Dict ? streamDict.get('Resources') : null;
+
+    if (!(localResources is Dict && localResources.size > 0)) {
+      return resources;
+    }
+    await ObjectLoader.load(localResources, keys, xref);
+
+    return Dict.merge(
+      xref: xref,
+      dictArray: <dynamic>[localResources, resources],
+      mergeSubDicts: true,
     );
-    return operatorList;
   }
 
   Future<Map<String, dynamic>> extractTextContent({
@@ -325,15 +706,257 @@ class Page {
     dynamic task,
     dynamic normalizeWhitespace = false,
     dynamic includeMarkedContent = false,
+    Intersector? intersector,
   }) async {
     final stream = await getContentStream();
     await loadResources(RESOURCES_KEYS_TEXT_CONTENT);
 
     final partialEvaluator = _createPartialEvaluator(handler);
     return partialEvaluator.getTextContent(
-      contentStream: stream,
+      stream: stream,
+      task: task,
       resources: resources,
+      includeMarkedContent: includeMarkedContent == true,
+      viewBox: view,
+      intersector: intersector,
     );
+  }
+
+  /// The annotations data of the page, for the given rendering [intent].
+  Future<List<Map<String, dynamic>>> getAnnotationsData(
+    dynamic handler,
+    dynamic task,
+    int intent,
+  ) async {
+    final annotations = await parsedAnnotations;
+    if (annotations.isEmpty) {
+      return <Map<String, dynamic>>[];
+    }
+
+    final annotationsData = <Map<String, dynamic>>[];
+    final textContentPromises = <Future<void>>[];
+    PartialEvaluator? partialEvaluator;
+
+    final intentAny = intent & RenderingIntentFlag.any != 0,
+        intentDisplay = intent & RenderingIntentFlag.display != 0,
+        intentPrint = intent & RenderingIntentFlag.print != 0;
+
+    final highlightedAnnotations = <Annotation>[];
+
+    for (final annotation in annotations) {
+      // Get the annotation even if it's hidden because
+      // JS can change its display.
+      final isVisible = intentAny || (intentDisplay && annotation.viewable);
+      if (isVisible || (intentPrint && annotation.printable)) {
+        annotationsData.add(annotation.data);
+      }
+
+      if (annotation.hasTextContent && isVisible) {
+        partialEvaluator ??= _createPartialEvaluator(handler);
+
+        textContentPromises.add(
+          annotation.extractTextContent(partialEvaluator, task, <num>[
+            double.negativeInfinity,
+            double.negativeInfinity,
+            double.infinity,
+            double.infinity,
+          ]).catchError((Object reason) {
+            warn(
+              'getAnnotationsData - ignoring textContent during '
+              '"${_taskName(task)}" task: "$reason".',
+            );
+          }),
+        );
+      } else if (annotation.overlaysTextContent && isVisible) {
+        highlightedAnnotations.add(annotation);
+      }
+    }
+
+    if (highlightedAnnotations.isNotEmpty) {
+      final intersector = Intersector(highlightedAnnotations);
+      textContentPromises.add(
+        extractTextContent(
+          handler: handler,
+          task: task,
+          includeMarkedContent: false,
+          intersector: intersector,
+        ).then((_) {
+          intersector.setText();
+        }),
+      );
+    }
+
+    await Future.wait(textContentPromises);
+    return annotationsData;
+  }
+
+  /// The (raw) /Annots entry of the page.
+  List<dynamic> get annotations {
+    final annots = _getInheritableProperty('Annots');
+    return shadow(this, 'annotations', annots is List ? annots : <dynamic>[]);
+  }
+
+  Future<List<Annotation>>? _parsedAnnotationsPromise;
+
+  /// The parsed annotations of the page (`_parsedAnnotations` upstream).
+  /// The structure tree of the page (`StructTreePage.serializable`), or
+  /// `null` when the document has none.
+  Future<Map<String, dynamic>?> getStructTree() async {
+    final structTreeRoot =
+        await pdfManager.ensureCatalog('structTreeRoot') as StructTreeRoot?;
+    if (structTreeRoot == null) {
+      return null;
+    }
+    // Ensure that the structTree will contain the page's annotations.
+    await parsedAnnotations;
+
+    try {
+      final structTree = parseStructTree(structTreeRoot);
+      return structTree.serializable;
+    } catch (ex) {
+      if (ex is MissingDataException) rethrow;
+      warn('getStructTree: "$ex".');
+      return null;
+    }
+  }
+
+  StructTreePage parseStructTree(StructTreeRoot structTreeRoot) {
+    final tree = StructTreePage(structTreeRoot, pageDict);
+    tree.parse(ref);
+    return tree;
+  }
+
+  Future<List<Annotation>> get parsedAnnotations =>
+      _parsedAnnotationsPromise ??= _parseAnnotations();
+
+  Future<List<Annotation>> _parseAnnotations() async {
+    final annots = await pdfManager.ensure(this, 'annotations') as List;
+    if (annots.isEmpty) {
+      return <Annotation>[];
+    }
+
+    final results = await Future.wait<dynamic>([
+      pdfManager.ensureDoc('annotationGlobals'),
+      pdfManager.ensureDoc('fieldObjects'),
+    ]);
+    final annotationGlobals = results[0];
+    final fieldObjects = results[1];
+    if (annotationGlobals is! AnnotationGlobals) {
+      return <Annotation>[];
+    }
+
+    final orphanFields = fieldObjects is Map
+        ? fieldObjects['orphanFields'] as RefSetCache?
+        : null;
+    final annotationPromises = <Future<Annotation?>>[];
+    for (final annotationRef in annots) {
+      annotationPromises.add(
+        AnnotationFactory.create(
+          xref,
+          annotationRef,
+          annotationGlobals,
+          _localIdFactory,
+          /* collectFields */ false,
+          orphanFields,
+          /* collectByType */ null,
+          ref,
+        ).catchError((Object reason) {
+          warn('_parsedAnnotations: "$reason".');
+          return null;
+        }),
+      );
+    }
+
+    final sortedAnnotations = <Annotation>[];
+    List<Annotation>? popupAnnotations, widgetAnnotations;
+    // Ensure that PopupAnnotations are handled last, since they depend on
+    // their parent Annotation in the display layer; fixes issue 11362.
+    for (final annotation in await Future.wait(annotationPromises)) {
+      if (annotation == null) {
+        continue;
+      }
+      if (annotation is WidgetAnnotation) {
+        (widgetAnnotations ??= <Annotation>[]).add(annotation);
+        continue;
+      }
+      if (annotation is PopupAnnotation) {
+        (popupAnnotations ??= <Annotation>[]).add(annotation);
+        continue;
+      }
+      sortedAnnotations.add(annotation);
+    }
+    if (widgetAnnotations != null) {
+      sortedAnnotations.addAll(widgetAnnotations);
+    }
+    if (popupAnnotations != null) {
+      sortedAnnotations.addAll(popupAnnotations);
+    }
+
+    return sortedAnnotations;
+  }
+
+  Map<String, List<String>>? get jsActions {
+    final actions = collectActions(xref, pageDict, pageActionEventType);
+    return shadow(this, 'jsActions', actions);
+  }
+
+  Future<void> collectAnnotationsByType(
+    dynamic handler,
+    dynamic task,
+    Set<int?>? types,
+    List<Future<Map<String, dynamic>?>> promises,
+    AnnotationGlobals annotationGlobals,
+  ) async {
+    final pageIndex = this.pageIndex;
+
+    if (_parsedAnnotationsPromise != null) {
+      final cachedAnnotations = await parsedAnnotations;
+      for (final annotation in cachedAnnotations) {
+        final data = annotation.data;
+        if (types == null || types.contains(data['annotationType'])) {
+          data['pageIndex'] = pageIndex;
+          promises.add(Future.value(data));
+        }
+      }
+      return;
+    }
+
+    final annots = await pdfManager.ensure(this, 'annotations') as List;
+    PartialEvaluator? partialEvaluator;
+
+    for (final annotationRef in annots) {
+      promises.add(
+        AnnotationFactory.create(
+          xref,
+          annotationRef,
+          annotationGlobals,
+          _localIdFactory,
+          /* collectFields */ false,
+          /* orphanFields */ null,
+          /* collectByType */ types,
+          ref,
+        ).then((annotation) async {
+          if (annotation == null) {
+            return null;
+          }
+          annotation.data['pageIndex'] = pageIndex;
+          if (annotation.hasTextContent && annotation.viewable) {
+            partialEvaluator ??= _createPartialEvaluator(handler);
+
+            await annotation.extractTextContent(partialEvaluator!, task, <num>[
+              double.negativeInfinity,
+              double.negativeInfinity,
+              double.infinity,
+              double.infinity,
+            ]);
+          }
+          return annotation.data;
+        }).catchError((Object reason) {
+          warn('collectAnnotationsByType: "$reason".');
+          return null;
+        }),
+      );
+    }
   }
 
   void cleanup() {
@@ -458,10 +1081,15 @@ class PDFDocument {
     xref.setStartXRef(startXRef);
   }
 
-  int get numPages {
+  /// The number of pages: a [Future] for XFA documents (as upstream, where
+  /// the page count is a Promise since it requires the XFA layout).
+  FutureOr<int> get numPages {
     var num = 0;
     if (catalog?.hasActualNumPages == true) {
       num = catalog!.numPages;
+    } else if (xfaFactory != null) {
+      // num is a Future.
+      return xfaFactory!.getNumPages();
     } else if (linearization != null && linearization!['numPages'] != null) {
       num = linearization!['numPages'] as int;
     } else if (catalog != null) {
@@ -493,10 +1121,19 @@ class PDFDocument {
       info['hasXfa'] = (xfa is List && xfa.isNotEmpty) ||
           (xfa is BaseStream && !xfa.isEmpty);
 
+      // The document contains AcroForm data if the `Fields` entry is a
+      // non-empty array and it doesn't consist of only document signatures.
+      // This second check is required for files that don't actually contain
+      // AcroForm data (only XFA data), but that use the `Fields` entry to
+      // store (invisible) document signatures. This can be detected using
+      // the first bit of the `SigFlags` integer (see Table 219 in the
+      // specification).
       final sigFlags = acro.get('SigFlags');
       final hasSignatures = sigFlags is num && ((sigFlags.toInt() & 1) != 0);
+      final hasOnlyDocumentSignatures =
+          hasSignatures && _hasOnlyDocumentSignatures(fields);
       info['hasSignatures'] = hasSignatures;
-      info['hasAcroForm'] = hasFields;
+      info['hasAcroForm'] = hasFields && !hasOnlyDocumentSignatures;
     } catch (ex) {
       if (ex is MissingDataException) {
         rethrow;
@@ -504,6 +1141,337 @@ class PDFDocument {
       warn('Cannot fetch form information: "$ex".');
     }
     return shadow(this, 'formInfo', info);
+  }
+
+  bool _hasOnlyDocumentSignatures(Object? fields, [int recursionDepth = 0]) {
+    const RECURSION_LIMIT = 10;
+
+    if (fields is! List) {
+      return false;
+    }
+    return fields.every((field) {
+      field = xref.fetchIfRef(field);
+      if (field is! Dict) {
+        return false;
+      }
+      if (field.has('Kids')) {
+        if (++recursionDepth > RECURSION_LIMIT) {
+          warn('_hasOnlyDocumentSignatures: maximum recursion depth reached');
+          return false;
+        }
+        return _hasOnlyDocumentSignatures(field.get('Kids'), recursionDepth);
+      }
+      final isSignature = isName(field.get('FT'), 'Sig');
+      final rectangle = field.get('Rect');
+      final isInvisible =
+          rectangle is List && rectangle.every((value) => value == 0);
+      return isSignature && isInvisible;
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // XFA.
+
+  /// The XFA packets of the `/AcroForm /XFA` entry, keyed by packet name,
+  /// or `null` when there is no XFA data.
+  Map<String, BaseStream?>? get _xfaStreams {
+    final acroForm = catalog?.acroForm;
+    if (acroForm == null) {
+      return null;
+    }
+
+    final xfa = acroForm.get('XFA');
+    final entries = <String, BaseStream?>{
+      for (final e in const [
+        'xdp:xdp',
+        'template',
+        'datasets',
+        'config',
+        'connectionSet',
+        'localeSet',
+        'stylesheet',
+        '/xdp:xdp',
+      ])
+        e: null,
+    };
+    if (xfa is BaseStream && !xfa.isEmpty) {
+      entries['xdp:xdp'] = xfa;
+      return entries;
+    }
+
+    if (xfa is! List || xfa.isEmpty) {
+      return null;
+    }
+
+    for (var i = 0, ii = xfa.length; i < ii; i += 2) {
+      String name;
+      if (i == 0) {
+        name = 'xdp:xdp';
+      } else if (i == ii - 2) {
+        name = '/xdp:xdp';
+      } else {
+        final entry = xfa[i];
+        if (entry is! String) {
+          continue;
+        }
+        name = entry;
+      }
+
+      if (!entries.containsKey(name) || i + 1 >= ii) {
+        continue;
+      }
+      final data = xref.fetchIfRef(xfa[i + 1]);
+      if (data is! BaseStream || data.isEmpty) {
+        continue;
+      }
+      entries[name] = data;
+    }
+    return entries;
+  }
+
+  DatasetReader? get xfaDatasets {
+    final streams = _xfaStreams;
+    if (streams == null) {
+      return shadow(this, 'xfaDatasets', null);
+    }
+    for (final key in const ['datasets', 'xdp:xdp']) {
+      final stream = streams[key];
+      if (stream == null) {
+        continue;
+      }
+      try {
+        stream.reset();
+        final str = stringToUTF8String(stream.getString());
+        final data = {key: str};
+        return shadow(this, 'xfaDatasets', DatasetReader(data));
+      } catch (_) {
+        warn('XFA - Invalid utf-8 string.');
+        break;
+      }
+    }
+    return shadow(this, 'xfaDatasets', null);
+  }
+
+  /// The XML content of the XFA packets, keyed by packet name.
+  Map<String, String>? get xfaData {
+    final streams = _xfaStreams;
+    if (streams == null) {
+      return null;
+    }
+    final data = <String, String>{};
+    for (final MapEntry(:key, value: stream) in streams.entries) {
+      if (stream == null) {
+        continue;
+      }
+      try {
+        stream.reset();
+        data[key] = stringToUTF8String(stream.getString());
+      } catch (_) {
+        warn('XFA - Invalid utf-8 string.');
+        return null;
+      }
+    }
+    return data;
+  }
+
+  // NOTE: `shadow` doesn't cache in the Dart port, hence the explicit cache
+  // (the factory holds the state of the XFA form).
+  bool _hasXfaFactory = false;
+  XFAFactory? _xfaFactory;
+
+  XFAFactory? get xfaFactory {
+    if (_hasXfaFactory) {
+      return _xfaFactory;
+    }
+    final cat = catalog;
+    if (cat == null) {
+      return null; // The document isn't parsed yet.
+    }
+    Map<String, String>? data;
+    if (pdfManager.enableXfa &&
+        cat.needsRendering &&
+        formInfo['hasXfa'] == true &&
+        formInfo['hasAcroForm'] != true) {
+      data = xfaData;
+    }
+    _xfaFactory = data != null ? XFAFactory(data) : null;
+    _hasXfaFactory = true;
+    return _xfaFactory;
+  }
+
+  bool get isPureXfa => xfaFactory?.isValid() ?? false;
+
+  Future<XFAHtml?> get htmlForXfa async => xfaFactory?.getPages();
+
+  Future<void> _loadXfaImages() async {
+    final xfaImages = await pdfManager.ensureCatalog('xfaImages');
+    if (xfaImages is! Map<String, Uint8List>) {
+      return;
+    }
+    xfaFactory!.setImages(xfaImages);
+  }
+
+  Future<void> _loadXfaFonts(dynamic handler, dynamic task) async {
+    final acroForm = await pdfManager.ensureCatalog('acroForm');
+    if (acroForm is! Dict) {
+      return;
+    }
+    final resources = await acroForm.getAsync('DR');
+    if (resources is! Dict) {
+      return;
+    }
+    await ObjectLoader.load(resources, ['Font'], xref);
+
+    final fontRes = resources.get('Font');
+    if (fontRes is! Dict) {
+      return;
+    }
+
+    final options = <String, dynamic>{
+      ...pdfManager.evaluatorOptions,
+      'useSystemFonts': false,
+    };
+    final cat = catalog!;
+
+    final partialEvaluator = PartialEvaluator(
+      xref: xref,
+      handler: handler,
+      pageIndex: -1,
+      idFactory: PageLocalIdFactory(-1, null, _globalIdFactory),
+      fontCache: cat.fontCache,
+      builtInCMapCache: cat.builtInCMapCache,
+      standardFontDataCache: cat.standardFontDataCache,
+      options: options,
+    );
+    final operatorList = OperatorList();
+    final pdfFonts = <XFAPdfFont>[];
+    final initialState = _XfaFontsState(pdfFonts);
+
+    Future<void> parseFont(
+      String fontName,
+      Dict? fallbackFontDict,
+      Map<String, dynamic> cssFontInfo,
+    ) =>
+        partialEvaluator
+            .handleSetFont(
+          resources,
+          [Name.get(fontName), 1],
+          /* fontRef = */ null,
+          operatorList,
+          task,
+          initialState,
+          fallbackFontDict,
+          cssFontInfo,
+        )
+            .then<void>((_) {}, onError: (Object reason) {
+          warn('loadXfaFonts: "$reason".');
+        });
+
+    final promises = <Future<void>>[];
+    for (final entry in fontRes) {
+      final fontName = entry[0] as String;
+      final font = entry[1];
+      if (font is! Dict) {
+        continue;
+      }
+      final descriptor = font.get('FontDescriptor');
+      if (descriptor is! Dict) {
+        continue;
+      }
+      var fontFamily = descriptor.get('FontFamily');
+      if (fontFamily is! String) {
+        continue;
+      }
+      // For example, "Wingdings 3" is not a valid font name in the css specs.
+      fontFamily = fontFamily.replaceAllMapped(
+        RegExp(r'[ ]+(\d)'),
+        (m) => m[1]!,
+      );
+      var fontWeight = descriptor.get('FontWeight');
+      if (fontWeight is double && fontWeight == fontWeight.truncate()) {
+        fontWeight = fontWeight.toInt();
+      }
+
+      // Angle is expressed in degrees counterclockwise in PDF
+      // when it's clockwise in CSS
+      // (see https://drafts.csswg.org/css-fonts-4/#valdef-font-style-oblique-angle)
+      final angle = descriptor.get('ItalicAngle');
+      final italicAngle = angle is num ? -angle : null;
+      final cssFontInfo = <String, dynamic>{
+        'fontFamily': fontFamily,
+        'fontWeight': fontWeight,
+        'italicAngle': italicAngle,
+      };
+
+      if (!validateCSSFont(cssFontInfo)) {
+        continue;
+      }
+      promises.add(
+        parseFont(fontName, /* fallbackFontDict = */ null, cssFontInfo),
+      );
+    }
+
+    await Future.wait(promises);
+    final missingFonts = xfaFactory!.setFonts(pdfFonts);
+
+    if (missingFonts == null) {
+      return;
+    }
+
+    partialEvaluator.options['ignoreErrors'] = true;
+    promises.clear();
+    pdfFonts.clear();
+
+    final reallyMissingFonts = <String>{};
+    for (final missing in missingFonts) {
+      if (getXfaFontName('$missing-Regular') == null) {
+        // No substitution available: we'll fallback on Myriad.
+        reallyMissingFonts.add(missing);
+      }
+    }
+
+    if (reallyMissingFonts.isNotEmpty) {
+      missingFonts.add('PdfJS-Fallback');
+    }
+
+    for (final missing in missingFonts) {
+      if (reallyMissingFonts.contains(missing)) {
+        continue;
+      }
+      for (final (name: styleName, :fontWeight, :italicAngle) in const [
+        (name: 'Regular', fontWeight: 400, italicAngle: 0),
+        (name: 'Bold', fontWeight: 700, italicAngle: 0),
+        (name: 'Italic', fontWeight: 400, italicAngle: 12),
+        (name: 'BoldItalic', fontWeight: 700, italicAngle: 12),
+      ]) {
+        final name = '$missing-$styleName';
+
+        promises.add(
+          parseFont(name, getXfaFontDict(name), <String, dynamic>{
+            'fontFamily': missing,
+            'fontWeight': fontWeight,
+            'italicAngle': italicAngle,
+          }),
+        );
+      }
+    }
+
+    await Future.wait(promises);
+    xfaFactory!.appendFonts(pdfFonts, reallyMissingFonts);
+  }
+
+  Future<void> loadXfaResources(dynamic handler, dynamic task) {
+    return Future.wait([
+      _loadXfaFonts(handler, task).catchError((Object _) {
+        // Ignore errors, to allow the document to load.
+      }),
+      _loadXfaImages(),
+    ]);
+  }
+
+  /// [annotationStorage] maps the data node uids to the storage entries.
+  String? serializeXfaData(Map<String, Object?> annotationStorage) {
+    return xfaFactory?.serializeData(annotationStorage);
   }
 
   Map<String, dynamic> get documentInfo {
@@ -598,7 +1566,11 @@ class PDFDocument {
       return cached;
     }
 
-    final promise = catalog!.getPageDict(pageIndex).then((pair) {
+    final xfaFactory = this.xfaFactory;
+    final Future<List<dynamic>> pageDictPromise = xfaFactory != null
+        ? Future<List<dynamic>>.value(<dynamic>[Dict.empty, null])
+        : catalog!.getPageDict(pageIndex);
+    final promise = pageDictPromise.then((pair) {
       final pageDict = pair[0] as Dict;
       final ref = pair[1] as Ref?;
       return Page(
@@ -615,6 +1587,7 @@ class PDFDocument {
         globalImageCache: catalog!.globalImageCache,
         systemFontCache: catalog!.systemFontCache,
         nonBlendModesSet: catalog!.nonBlendModesSet,
+        xfaFactory: xfaFactory,
       );
     });
 
@@ -636,7 +1609,10 @@ class PDFDocument {
   Future<void> checkLastPage([bool recoveryMode = false]) async {
     final cat = catalog!;
     cat.setActualNumPages();
-    var nPages = numPages;
+    if (xfaFactory != null) {
+      return; // The Page count is always calculated for XFA-documents.
+    }
+    var nPages = await numPages;
     if (nPages <= 1) return;
 
     try {
@@ -689,4 +1665,227 @@ class PDFDocument {
       clearGlobalCaches();
     }
   }
+
+  Future<void> _collectFieldObjects(
+    String name,
+    Ref? parentRef,
+    Object? fieldRef,
+    Map<String, List<Future<Map<String, dynamic>?>>> promises,
+    AnnotationGlobals annotationGlobals,
+    RefSet visitedRefs,
+    RefSetCache orphanFields,
+  ) async {
+    if (fieldRef is! Ref || visitedRefs.has(fieldRef)) {
+      return;
+    }
+    visitedRefs.put(fieldRef);
+    final field = await xref.fetchAsync(fieldRef);
+    if (field is! Dict) {
+      return;
+    }
+    final subtypeObj = await field.getAsync('Subtype');
+    final subtype = subtypeObj is Name ? subtypeObj.name : null;
+    // Skip unrelated annotation types (see issue 19281).
+    switch (subtype) {
+      case 'Link':
+        return;
+    }
+    if (field.has('T')) {
+      final partName = _pdfString(await field.getAsync('T'));
+      name = name.isEmpty ? partName : '$name.$partName';
+    } else {
+      Object? obj = field;
+      while (true) {
+        obj = (obj as Dict).getRaw('Parent') ?? parentRef;
+        if (obj is Ref) {
+          if (visitedRefs.has(obj)) {
+            break;
+          }
+          obj = await xref.fetchAsync(obj);
+        }
+        if (obj is! Dict) {
+          break;
+        }
+        if (obj.has('T')) {
+          final partName = _pdfString(await obj.getAsync('T'));
+          name = name.isEmpty ? partName : '$name.$partName';
+          break;
+        }
+      }
+    }
+
+    if (parentRef != null &&
+        !field.has('Parent') &&
+        isName(field.get('Subtype'), 'Widget')) {
+      // We've a parent from the Fields array, but the field hasn't.
+      orphanFields.put(fieldRef, parentRef);
+    }
+
+    promises.putIfAbsent(name, () => <Future<Map<String, dynamic>?>>[]).add(
+          AnnotationFactory.create(
+            xref,
+            fieldRef,
+            annotationGlobals,
+            /* idFactory = */ null,
+            /* collectFields */ true,
+            orphanFields,
+            /* collectByType */ null,
+            /* pageRef */ null,
+          )
+              .then((annotation) => annotation?.getFieldObject())
+              .catchError((Object reason) {
+            warn('#collectFieldObjects: "$reason".');
+            return null;
+          }),
+        );
+
+    if (!field.has('Kids')) {
+      return;
+    }
+    final kids = await field.getAsync('Kids');
+    if (kids is List) {
+      for (final kid in kids) {
+        await _collectFieldObjects(
+          name,
+          fieldRef,
+          kid,
+          promises,
+          annotationGlobals,
+          visitedRefs,
+          orphanFields,
+        );
+      }
+    }
+  }
+
+  static String _pdfString(Object? value) =>
+      value is String ? stringToPDFString(value) : '${value ?? ''}';
+
+  Future<Map<String, dynamic>?>? _fieldObjects;
+
+  /// The form fields of the document: `allFields` maps the fully qualified
+  /// field names to their field objects (see `Annotation.getFieldObject`),
+  /// `orphanFields` is a `RefSetCache` of the widgets whose parent is only
+  /// known from the /Fields array.
+  Future<Map<String, dynamic>?> get fieldObjects =>
+      _fieldObjects ??= _parseFieldObjects();
+
+  Future<Map<String, dynamic>?> _parseFieldObjects() async {
+    final formInfo = await pdfManager.ensureDoc('formInfo');
+    if (formInfo is! Map || formInfo['hasFields'] != true) {
+      return null;
+    }
+    final annotationGlobals = await this.annotationGlobals;
+    if (annotationGlobals == null) {
+      return null;
+    }
+    final acroForm = annotationGlobals.acroForm;
+
+    final visitedRefs = RefSet();
+    final allFields = <String, List<Map<String, dynamic>>>{};
+    final fieldPromises = <String, List<Future<Map<String, dynamic>?>>>{};
+    final orphanFields = RefSetCache();
+    final fields = acroForm.get('Fields');
+    for (final fieldRef in fields is List ? fields : const <dynamic>[]) {
+      await _collectFieldObjects(
+        '',
+        null,
+        fieldRef,
+        fieldPromises,
+        annotationGlobals,
+        visitedRefs,
+        orphanFields,
+      );
+    }
+
+    final allPromises = <Future<void>>[];
+    for (final entry in fieldPromises.entries) {
+      allPromises.add(
+        Future.wait(entry.value).then((fields) {
+          final nonNullFields =
+              fields.whereType<Map<String, dynamic>>().toList();
+          if (nonNullFields.isNotEmpty) {
+            allFields[entry.key] = nonNullFields;
+          }
+        }),
+      );
+    }
+    await Future.wait(allPromises);
+
+    return <String, dynamic>{
+      'allFields': allFields.isNotEmpty ? allFields : null,
+      'orphanFields': orphanFields,
+    };
+  }
+
+  Future<bool>? _hasJSActions;
+
+  Future<bool> get hasJSActions => _hasJSActions ??=
+      pdfManager.ensureDoc('_parseHasJSActions').then((value) => value == true);
+
+  Future<bool> parseHasJSActions() async {
+    final results = await Future.wait<dynamic>([
+      pdfManager.ensureCatalog('jsActions'),
+      pdfManager.ensureDoc('fieldObjects'),
+    ]);
+    final catalogJsActions = results[0];
+    final fieldObjects = results[1];
+
+    if (catalogJsActions != null) {
+      return true;
+    }
+    final allFields = fieldObjects is Map ? fieldObjects['allFields'] : null;
+    if (allFields is Map) {
+      return allFields.values.any(
+        (fieldObject) =>
+            (fieldObject as List).any((object) => object['actions'] != null),
+      );
+    }
+    return false;
+  }
+
+  List<String>? get calculationOrderIds {
+    final calculationOrder = catalog?.acroForm?.get('CO');
+    if (calculationOrder is! List || calculationOrder.isEmpty) {
+      return shadow(this, 'calculationOrderIds', null);
+    }
+
+    final ids = <String>[];
+    for (final id in calculationOrder) {
+      if (id is Ref) {
+        ids.add(id.toString());
+      }
+    }
+    return shadow(this, 'calculationOrderIds', ids.isNotEmpty ? ids : null);
+  }
+
+  Future<AnnotationGlobals?>? _annotationGlobals;
+
+  Future<AnnotationGlobals?> get annotationGlobals =>
+      _annotationGlobals ??= AnnotationFactory.createGlobals(pdfManager);
+}
+
+/// The evaluator state used by `PDFDocument.loadXfaResources`: as upstream
+/// (an object whose `font` setter pushes the loaded fonts and whose `clone`
+/// returns itself), it collects the fonts set by `handleSetFont`.
+class _XfaFontsState extends EvalState {
+  _XfaFontsState(this._pdfFonts);
+
+  final List<XFAPdfFont> _pdfFonts;
+  Object? _font;
+
+  @override
+  Object? get font => _font;
+
+  @override
+  set font(Object? font) {
+    _font = font;
+    final pdfFont = XfaPdfFont.fromFont(font);
+    if (pdfFont != null) {
+      _pdfFonts.add(pdfFont);
+    }
+  }
+
+  @override
+  EvalState clone({bool newPath = false}) => this;
 }

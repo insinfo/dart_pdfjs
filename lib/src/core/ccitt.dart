@@ -747,7 +747,7 @@ class CCITTFaxDecoder {
             for (i = 0; i < 4; ++i) {
               code1 = _lookBits(12);
               if (code1 != 1) {
-                info("bad rtc code: \$code1");
+                info("bad rtc code: $code1");
               }
               _eatBits(12);
               if (encoding > 0) {

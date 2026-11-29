@@ -8,3 +8,5 @@ codigo_mesclado.dart.txt
 referencia/
 build/
 build_test/
+# Library package: dependency versions are resolved by consumers.
+pubspec.lock

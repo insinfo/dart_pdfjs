@@ -2,10 +2,12 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'dart:typed_data';
+import '../shared/util.dart' show warn;
 import 'base_stream.dart';
 import 'decode_stream.dart';
 import 'primitives.dart';
 import 'jbig2.dart';
+import 'jbig2_ccittfax_wasm.dart';
 
 class Jbig2Stream extends DecodeStream {
   int? maybeLength;
@@ -37,11 +39,50 @@ class Jbig2Stream extends DecodeStream {
   bool get isAsyncDecoder => true;
   bool get isImageStream => true;
 
+  // `DecodeStream.getImageData` upstream: the image is decoded at once, by
+  // the (asynchronous) Wasm decoder when available.
+  @override
+  Future<Uint8List> getImageData(int length, [dynamic decoderOptions]) async {
+    if (!canAsyncDecodeImageFromBuffer) {
+      return decodeImage(null, length, decoderOptions);
+    }
+    final data = await stream!.asyncGetBytes();
+    return decodeImage(data, length, decoderOptions);
+  }
+
   Future<Uint8List> decodeImage([Uint8List? bytesArg, int? length, dynamic decoderOptions]) async {
     if (isEof) {
       return buffer;
     }
-    return decodeImageFallback(bytesArg, length);
+    bytesArg ??= bytes;
+    // Without the `WebAssembly` API (e.g. on the VM) the pure Dart decoder is
+    // the only one: use it directly, without warning.
+    if (!JBig2CCITTFaxWasmImage.isSupported) {
+      return decodeImageFallback(bytesArg, length);
+    }
+    try {
+      Uint8List? globals;
+      if (params is Dict) {
+        final globalsStream = (params as Dict).get('JBIG2Globals');
+        if (globalsStream is BaseStream) {
+          globals = globalsStream.getBytes();
+        }
+      }
+      final d = dict is Dict ? dict as Dict : Dict.empty;
+      buffer = await JBig2CCITTFaxWasmImage.decode(
+        bytesArg,
+        _intOrZero(d.get('Width')),
+        _intOrZero(d.get('Height')),
+        globals,
+      );
+    } catch (_) {
+      warn('Jbig2Stream: Falling back to JS JBIG2 decoder.');
+      return decodeImageFallback(bytesArg, length);
+    }
+    bufferLength = buffer.length;
+    isEof = true;
+
+    return buffer;
   }
 
   Uint8List decodeImageFallback(Uint8List? bytesArg, int? length) {
@@ -80,3 +121,6 @@ class Jbig2Stream extends DecodeStream {
     return stream!.isAsync;
   }
 }
+
+// Like passing a non-number to an `i32` Wasm parameter in JavaScript.
+int _intOrZero(Object? value) => value is num ? value.toInt() : 0;

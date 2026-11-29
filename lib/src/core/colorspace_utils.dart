@@ -3,7 +3,10 @@
 
 import '../shared/math_clamp.dart';
 import '../shared/util.dart';
+import 'base_stream.dart';
 import 'colorspace.dart';
+import 'core_utils.dart' show MissingDataException;
+import 'icc_colorspace.dart';
 import 'primitives.dart';
 
 class BaseColorSpaceCache {
@@ -82,7 +85,18 @@ class ColorSpaceUtils {
   static final DeviceGrayCS gray = DeviceGrayCS();
   static final DeviceRgbCS rgb = DeviceRgbCS();
   static final DeviceRgbaCS rgba = DeviceRgbaCS();
-  static final DeviceCmykCS cmyk = DeviceCmykCS();
+  static final ColorSpace cmyk = _createCmyk();
+
+  static ColorSpace _createCmyk() {
+    if (CmykICCBasedCS.isUsable) {
+      try {
+        return CmykICCBasedCS();
+      } catch (_) {
+        warn('CMYK fallback: DeviceCMYK');
+      }
+    }
+    return DeviceCmykCS();
+  }
 
   static ColorSpace parse({
     required dynamic cs,
@@ -210,9 +224,37 @@ class ColorSpaceUtils {
             _numList(params.getArray('Matrix')),
           );
         case 'ICCBased':
+          final isRef = cs[1] is Ref;
+          if (isRef) {
+            final cachedCS =
+                options.globalColorSpaceCache.getByRef(cs[1] as Ref);
+            if (cachedCS != null) {
+              return cachedCS;
+            }
+          }
+
           final stream = xref.fetchIfRef(cs[1]);
           final dict = (stream as dynamic).dict as Dict;
           final numComps = dict.get('N');
+
+          if (IccColorSpace.isUsable && stream is BaseStream) {
+            try {
+              final iccCS = IccColorSpace(
+                stream.getBytes(),
+                'ICCBased',
+                numComps is num ? numComps.toInt() : -1,
+              );
+              if (isRef) {
+                options.globalColorSpaceCache.set(null, cs[1] as Ref, iccCS);
+              }
+              return iccCS;
+            } on MissingDataException {
+              rethrow;
+            } catch (ex) {
+              warn('ICCBased color space (${cs[1]}): "$ex".');
+            }
+          }
+
           final altRaw = dict.getRaw('Alternate');
           if (altRaw != null) {
             final altCS = _subParse(altRaw, options);

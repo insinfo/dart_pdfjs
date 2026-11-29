@@ -4,7 +4,7 @@
 
 import 'dart:async';
 
-import 'package:pdfjs/pdfjs.dart' show RenderingCancelledException;
+import 'package:dart_pdfjs/pdfjs.dart' show RenderingCancelledException;
 
 import 'renderable_view.dart';
 

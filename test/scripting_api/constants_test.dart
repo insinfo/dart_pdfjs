@@ -1,4 +1,4 @@
-import 'package:pdfjs/src/scripting_api/constants.dart';
+import 'package:dart_pdfjs/src/scripting_api/constants.dart';
 import 'package:test/test.dart';
 
 void main() {

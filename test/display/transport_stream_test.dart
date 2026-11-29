@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:pdfjs/pdfjs.dart';
+import 'package:dart_pdfjs/pdfjs.dart';
 import 'package:test/test.dart';
 
 class _TestTransport extends PDFDataRangeTransport {

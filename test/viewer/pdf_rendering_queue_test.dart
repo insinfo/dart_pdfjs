@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:pdfjs/pdfjs.dart';
+import 'package:dart_pdfjs/pdfjs.dart';
 import 'package:test/test.dart';
 
 import '../../example/src/pdf_rendering_queue.dart';

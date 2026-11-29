@@ -1,4 +1,4 @@
-import 'package:pdfjs/src/core/xfa/symbol_utils.dart';
+import 'package:dart_pdfjs/src/core/xfa/symbol_utils.dart';
 import 'package:test/test.dart';
 
 void main() {

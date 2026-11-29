@@ -1,7 +1,7 @@
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/core_utils.dart';
-import 'package:pdfjs/src/core/dataset_reader.dart';
+import 'package:dart_pdfjs/src/core/core_utils.dart';
+import 'package:dart_pdfjs/src/core/dataset_reader.dart';
 
 void main() {
   group('DatasetReader', () {

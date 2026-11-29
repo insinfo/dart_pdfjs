@@ -205,7 +205,7 @@ class OptionalContentConfig {
 
     if (preserveRB && visible && group.rbGroups.isNotEmpty) {
       for (final rawRb in group.rbGroups) {
-        if (rawRb is List) {
+        if (rawRb is Iterable) {
           for (final otherId in rawRb) {
             if (otherId.toString() != id) {
               _groups[otherId.toString()]?.setVisible(false, true);

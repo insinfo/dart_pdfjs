@@ -2,7 +2,7 @@
 
 @TestOn('browser')
 
-import 'package:pdfjs/src/display/binary_data_factory.dart';
+import 'package:dart_pdfjs/src/display/binary_data_factory.dart';
 import 'package:test/test.dart';
 
 void main() {

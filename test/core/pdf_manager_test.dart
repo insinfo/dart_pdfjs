@@ -1,10 +1,10 @@
 // Copyright 2026. Apache License 2.0.
 
 import 'dart:typed_data';
-import 'package:pdfjs/src/core/base_stream.dart';
-import 'package:pdfjs/src/core/core_utils.dart';
-import 'package:pdfjs/src/core/pdf_manager.dart';
-import 'package:pdfjs/src/core/stream.dart' as pdf_stream;
+import 'package:dart_pdfjs/src/core/base_stream.dart';
+import 'package:dart_pdfjs/src/core/core_utils.dart';
+import 'package:dart_pdfjs/src/core/pdf_manager.dart';
+import 'package:dart_pdfjs/src/core/stream.dart' as pdf_stream;
 import 'package:test/test.dart';
 
 class _ReadResult {

@@ -4,7 +4,7 @@
 
 import 'dart:async';
 
-import 'package:pdfjs/pdfjs.dart' as pdfjs;
+import 'package:dart_pdfjs/pdfjs.dart' as pdfjs;
 
 import 'pdf_rendering_queue.dart';
 import 'renderable_view.dart';
@@ -59,9 +59,12 @@ abstract interface class PageRenderSource {
 
 /// Adapts the current package:pdfjs task to the viewer task contract.
 ///
-/// The library renderer currently renders an operator list atomically, so it
-/// has no intermediate continuation callback or recorded bounding boxes. The
-/// adapter still provides cancellation/error semantics without dynamic calls.
+/// The continuation callback is forwarded to [pdfjs.RenderTask.onContinue].
+///
+/// NOTE: pdf.js reads `renderTask.recordedBBoxes`, which its `RenderTask`
+/// doesn't define (the bounding boxes are kept on the page,
+/// `PDFPageProxy.recordedBBoxes`); the Dart [pdfjs.RenderTask] provides
+/// those recorded by the task.
 final class PdfJsViewerRenderTask implements ViewerRenderTask {
   PdfJsViewerRenderTask(this.task) {
     unawaited(
@@ -79,13 +82,11 @@ final class PdfJsViewerRenderTask implements ViewerRenderTask {
   Future<void> get promise => task.promise;
 
   @override
-  Object? get recordedBBoxes => null;
+  Object? get recordedBBoxes => task.recordedBBoxes;
 
   @override
   set onContinue(void Function(void Function())? callback) {
-    // package:pdfjs currently completes an operator list atomically and thus
-    // never asks the viewer for a continuation. Keeping this typed setter
-    // makes the adapter compatible with incremental renderers.
+    task.onContinue = callback;
   }
 
   @override
@@ -104,7 +105,7 @@ final class PdfJsPageRenderSource implements PageRenderSource {
   final pdfjs.PDFPageProxy page;
 
   @override
-  Object? get imageCoordinates => null;
+  Object? get imageCoordinates => page.imageCoordinates;
 
   @override
   ViewerRenderTask render(pdfjs.RenderParameters options) =>
@@ -160,7 +161,7 @@ abstract class BasePDFPageView implements RenderableView {
       : eventBus = options.eventBus,
         id = options.id,
         renderSource = options.renderSource,
-        div = options.container,
+        pageContainer = options.container,
         canvasFactory = options.canvasFactory,
         pageColors = options.pageColors,
         renderingQueue = options.renderingQueue,
@@ -172,9 +173,11 @@ abstract class BasePDFPageView implements RenderableView {
         _timestamp = options.timestamp;
 
   final ViewerEventBus eventBus;
-  final int id;
+
+  /// The page number; mutable because pages can be reordered.
+  int id;
   final PageRenderSource renderSource;
-  final PageViewContainer div;
+  final PageViewContainer pageContainer;
   final PageCanvasFactory canvasFactory;
   final PageColors? pageColors;
   final PDFRenderingQueue? renderingQueue;
@@ -218,19 +221,19 @@ abstract class BasePDFPageView implements RenderableView {
 
     switch (state) {
       case RenderingState.paused:
-        div.classes.remove(const ['loading']);
+        pageContainer.classes.remove(const ['loading']);
         _startTime = null;
         _showCanvas?.call(false);
       case RenderingState.running:
-        div.classes.add('loadingIcon');
+        pageContainer.classes.add('loadingIcon');
         _loadingTimer = Timer(Duration.zero, () {
-          div.classes.add('loading');
+          pageContainer.classes.add('loading');
           _loadingTimer = null;
         });
         _startTime = _now();
       case RenderingState.initial:
       case RenderingState.finished:
-        div.classes.remove(const ['loadingIcon', 'loading']);
+        pageContainer.classes.remove(const ['loadingIcon', 'loading']);
         _startTime = null;
     }
   }

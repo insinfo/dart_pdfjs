@@ -1,4 +1,4 @@
-import 'package:pdfjs/src/core/intersector.dart';
+import 'package:dart_pdfjs/src/core/intersector.dart';
 import 'package:test/test.dart';
 
 class MockAnnotation {

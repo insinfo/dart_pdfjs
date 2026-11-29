@@ -1,9 +1,83 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/jbig2.dart';
+import 'package:dart_pdfjs/src/core/calculate_md5.dart';
+import 'package:dart_pdfjs/src/core/document.dart';
+import 'package:dart_pdfjs/src/core/jbig2.dart';
+import 'package:dart_pdfjs/src/core/jbig2_stream.dart';
+import 'package:dart_pdfjs/src/core/pdf_manager.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
 import 'package:test/test.dart';
 
+const _pdfsPath = 'test/assets/pdfs/';
+
+/// The MD5 of the 399x400 test page of these files, as decoded by PDFium's
+/// `jbig2.wasm` (see `jbig2_ccittfax_wasm_browser_test.dart`). The padding
+/// bits of the rows are cleared.
+const _testPageMd5 = 'a5d45882943d00a5b695060c70c47099';
+
+/// Decodes the JBIG2 image XObjects of the test PDF [name] with the Dart
+/// decoder; returns the width, height and bitmap of each.
+List<(int, int, Uint8List)> _decodeJbig2Images(String name) {
+  final data = File('$_pdfsPath$name').readAsBytesSync();
+  final manager = LocalPdfManager(source: data, docId: 'jbig2_test');
+  final document = PDFDocument(manager, manager.stream);
+  manager.pdfDocument = document;
+  document.checkHeader();
+  document.parseStartXRef();
+  document.parse();
+
+  final images = <(int, int, Uint8List)>[];
+  final objects = RegExp(r'(\d+)\s+0\s+obj').allMatches(latin1.decode(data));
+  for (final match in objects) {
+    final stream = document.xref.fetch(Ref.get(int.parse(match.group(1)!), 0));
+    if (stream is! Jbig2Stream) {
+      continue;
+    }
+    final dict = stream.dict as Dict;
+    images.add((
+      (dict.get('Width') as num).toInt(),
+      (dict.get('Height') as num).toInt(),
+      stream.decodeImageFallback(null, null),
+    ));
+  }
+  return images;
+}
+
+String _md5(Uint8List bitmap, int width, int height) {
+  final rowBytes = (width + 7) >> 3;
+  final masked = Uint8List.fromList(bitmap.sublist(0, rowBytes * height));
+  if (width & 7 != 0) {
+    final lastByteMask = (0xff << (8 - (width & 7))) & 0xff;
+    for (var i = rowBytes - 1; i < masked.length; i += rowBytes) {
+      masked[i] &= lastByteMask;
+    }
+  }
+  return calculateMD5(masked, 0, masked.length)
+      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+      .join();
+}
+
 void main() {
+  group('JBIG2 decoding of the test PDFs', () {
+    for (final (name, features) in const [
+      ('bitmap-symbol.pdf', 'arithmetic symbol dictionary and text region'),
+      ('bitmap-refine.pdf', 'intermediate generic and refinement regions'),
+      ('bitmap-symbol-textcomposite.pdf', 'AND/XOR/XNOR text regions'),
+      ('bitmap-symbol-symhuff-texthuff.pdf', 'Huffman symbols and text'),
+    ]) {
+      test('$name ($features)', () {
+        final images = _decodeJbig2Images(name);
+        expect(images, hasLength(1));
+        final (width, height, bitmap) = images.single;
+        expect((width, height), (399, 400));
+        expect(bitmap, hasLength(((width + 7) >> 3) * height));
+        expect(_md5(bitmap, width, height), _testPageMd5);
+      });
+    }
+  });
+
   group('JBIG2 segment parsing', () {
     test('reads a segment header', () {
       final data = Uint8List.fromList([

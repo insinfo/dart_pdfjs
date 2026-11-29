@@ -8,7 +8,8 @@ import '../shared/math_clamp.dart';
 import '../shared/util.dart';
 import 'base_stream.dart';
 import 'image_utils.dart';
-import 'postscript/evaluator.dart' as postscript;
+import 'postscript/js_evaluator.dart';
+import 'postscript/wasm_compiler.dart';
 import 'primitives.dart';
 
 abstract class FunctionType {
@@ -31,14 +32,16 @@ class PDFFunctionFactory {
   final dynamic xref;
   final LocalFunctionCache _localFunctionCache = LocalFunctionCache();
 
-  static bool useWasm = false;
+  static bool useWasm = true;
 
-  static void setOptions({bool useWasm = false}) {
+  static void setOptions({bool useWasm = true}) {
     PDFFunctionFactory.useWasm = useWasm;
   }
 
   PDFFunctionEvaluator create(dynamic fn, [bool parseArray = false]) {
-    Ref? fnRef;
+    // A `Ref`, or the object id (`"7R"`) of an already fetched dictionary;
+    // both key the local cache, as in pdf.js.
+    Object? fnRef;
 
     if (fn is Ref) {
       fnRef = fn;
@@ -330,21 +333,23 @@ class PDFFunction {
     }
 
     final psCode = fn is BaseStream ? fn.getString() : '';
-    final evaluator = postscript.buildPostScriptFunction(
-      source: psCode,
-      domain: domain.map((value) => value.toDouble()).toList(),
-      range: range.map((value) => value.toDouble()).toList(),
-    );
-    final inputCount = domain.length ~/ 2;
-    final outputCount = range.length ~/ 2;
-    return (src, srcOffset, dest, destOffset) {
-      final output = evaluator([
-        for (var i = 0; i < inputCount; i++) src[srcOffset + i].toDouble(),
-      ]);
-      for (var i = 0; i < outputCount; i++) {
-        dest[destOffset + i] = output[i];
+
+    try {
+      if (PDFFunctionFactory.useWasm) {
+        final wasmFn = buildPostScriptWasmFunction(psCode, domain, range);
+        if (wasmFn != null) {
+          return wasmFn; // (src, srcOffset, dest, destOffset) → void
+        }
       }
-    };
+    } catch (_) {}
+
+    // Outside the browsers (no `WebAssembly` API) the evaluator below is the
+    // only implementation: don't warn about it.
+    if (isPostScriptWasmSupported) {
+      warn('Failed to compile PostScript function to wasm, falling back to JS');
+    }
+
+    return buildPostScriptJsFunction(psCode, domain, range);
   }
 }
 

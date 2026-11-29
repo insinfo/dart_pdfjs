@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
+import 'package:dart_pdfjs/pdfjs_web.dart' show EditorEventBus;
 
 /// The result of [waitOnEventOrTimeout].
 enum WaitOnType {
@@ -47,7 +48,7 @@ final class EventBusListenerOptions {
 /// independent of their registration order. This ordering is intentional: it
 /// lets components update their state before application integrations observe
 /// an event.
-class EventBus {
+class EventBus implements EditorEventBus {
   final Map<String, List<_EventBusListenerRecord>> _listeners =
       <String, List<_EventBusListenerRecord>>{};
 

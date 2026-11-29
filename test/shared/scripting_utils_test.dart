@@ -1,5 +1,5 @@
-import 'package:pdfjs/src/shared/obj_bin_transform_utils.dart';
-import 'package:pdfjs/src/shared/scripting_utils.dart';
+import 'package:dart_pdfjs/src/shared/obj_bin_transform_utils.dart';
+import 'package:dart_pdfjs/src/shared/scripting_utils.dart';
 import 'package:test/test.dart';
 
 void main() {

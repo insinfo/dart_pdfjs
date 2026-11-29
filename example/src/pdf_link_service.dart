@@ -16,7 +16,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/display/api_utils.dart' show isValidExplicitDest;
+import 'package:dart_pdfjs/src/core/primitives.dart' show Name, Ref;
+import 'package:dart_pdfjs/src/display/api_utils.dart' show isValidExplicitDest;
 import 'package:web/web.dart' as web;
 
 import 'event_utils.dart';
@@ -181,6 +182,12 @@ final class TextLayerRenderedEvent {
   final void Function() focusTextLayer;
 }
 
+/// A page view whose text layer can receive focus, i.e. the `source` of the
+/// `textlayerrendered` event dispatched by `PDFPageView`.
+abstract interface class TextLayerOwner {
+  void focusTextLayer();
+}
+
 typedef PDFLinkErrorHandler = void Function(String message);
 
 /// Performs navigation inside a PDF and configures external hyperlinks.
@@ -313,6 +320,12 @@ class PDFLinkService {
       if (event is TextLayerRenderedEvent && event.pageNumber == pageNumber) {
         event.focusTextLayer();
         eventBus.internalOff('textlayerrendered', listener);
+      } else if (event is Map &&
+          event['pageNumber'] == pageNumber &&
+          event['source'] is TextLayerOwner) {
+        // Upstream: `evt.source.textLayer.div.focus()`.
+        (event['source'] as TextLayerOwner).focusTextLayer();
+        eventBus.internalOff('textlayerrendered', listener);
       }
     };
     eventBus.internalOn('textlayerrendered', listener);
@@ -385,10 +398,18 @@ class PDFLinkService {
       return getAnchorUrl('#${_legacyEscape(destination)}');
     }
     if (destination is List) {
-      final value = jsonEncode(destination);
+      final value = jsonEncode(destination, toEncodable: _jsonSafe);
       if (value.isNotEmpty) return getAnchorUrl('#${_legacyEscape(value)}');
     }
     return getAnchorUrl('');
+  }
+
+  /// Mirrors `JSON.stringify` of the core `Ref`/`Name` objects found in
+  /// explicit destinations: `{num, gen}` and `{name}` respectively.
+  static Object? _jsonSafe(Object? value) {
+    if (value is Ref) return <String, int>{'num': value.num, 'gen': value.gen};
+    if (value is Name) return <String, String>{'name': value.name};
+    return value.toString();
   }
 
   String getAnchorUrl(String anchor) =>

@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/font_renderer.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/font_renderer.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 
 void main() {

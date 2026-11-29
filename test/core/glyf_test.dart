@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/glyf.dart';
+import 'package:dart_pdfjs/src/core/glyf.dart';
 
 void main() {
   group('GlyfTable', () {

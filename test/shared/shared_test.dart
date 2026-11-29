@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/shared/math_clamp.dart';
-import 'package:pdfjs/src/shared/murmurhash3.dart';
+import 'package:dart_pdfjs/src/shared/math_clamp.dart';
+import 'package:dart_pdfjs/src/shared/murmurhash3.dart';
 
 void main() {
   group('MathClamp', () {

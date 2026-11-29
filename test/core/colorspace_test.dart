@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/colorspace.dart';
+import 'package:dart_pdfjs/src/core/colorspace.dart';
 
 void main() {
   group('ColorSpace device conversions', () {

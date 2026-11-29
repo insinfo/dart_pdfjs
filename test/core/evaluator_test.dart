@@ -3,17 +3,18 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/evaluator.dart';
-import 'package:pdfjs/src/core/operator_list.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
-import 'package:pdfjs/src/core/xref.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/evaluator.dart';
+import 'package:dart_pdfjs/src/core/operator_list.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/xref.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 
 class _Task {
   int checks = 0;
   bool terminated = false;
+  final String name = 'test';
 
   void ensureNotTerminated() {
     checks++;
@@ -21,20 +22,25 @@ class _Task {
   }
 }
 
-PartialEvaluator evaluator() {
+PartialEvaluator evaluator({Map<String, dynamic>? options}) {
   final stream = StringStream('');
-  return PartialEvaluator(xref: XRef(stream, null), pageIndex: 2);
+  return PartialEvaluator(
+    xref: XRef(stream, null),
+    pageIndex: 2,
+    options: options,
+  );
 }
 
 Future<OperatorList> evaluate(
   String source, {
   Dict? resources,
   _Task? task,
+  Map<String, dynamic>? options,
 }) async {
   final result = OperatorList(RenderingIntentFlag.opList);
-  await evaluator().getOperatorList(
-    contentStream: StringStream(source),
-    executionContext: task,
+  await evaluator(options: options).getOperatorList(
+    stream: StringStream(source),
+    task: task,
     operatorList: result,
     resources: resources,
   );
@@ -48,6 +54,22 @@ Dict dictionary(Map<String, dynamic> values) {
   }
   return result;
 }
+
+/// A standard (non-embedded) Type1 font with explicit, uniform widths.
+Dict helvetica({num width = 500, String baseFont = 'Helvetica'}) {
+  return dictionary(<String, dynamic>{
+    'Type': Name.get('Font'),
+    'Subtype': Name.get('Type1'),
+    'BaseFont': Name.get(baseFont),
+    'FirstChar': 32,
+    'LastChar': 126,
+    'Widths': List<num>.filled(95, width),
+  });
+}
+
+Dict fontResources([Dict? font]) => dictionary(<String, dynamic>{
+      'Font': dictionary(<String, dynamic>{'F1': font ?? helvetica()}),
+    });
 
 void main() {
   group('normalizeBlendMode', () {
@@ -97,7 +119,7 @@ void main() {
   });
 
   group('PartialEvaluator.getOperatorList', () {
-    test('emits basic graphics operators and their arguments', () async {
+    test('emits graphics state operators and a constructed path', () async {
       final result = await evaluate(
         'q 2 w 1 J 2 j 10 M [3 4] 1 d '
         '1 0 0 1 20 30 cm 10 20 m 30 40 l 50 60 70 80 90 100 c '
@@ -113,11 +135,7 @@ void main() {
           OPS.setMiterLimit,
           OPS.setDash,
           OPS.transform,
-          OPS.moveTo,
-          OPS.lineTo,
-          OPS.curveTo,
-          OPS.rectangle,
-          OPS.stroke,
+          OPS.constructPath,
           OPS.restore,
         ],
       );
@@ -127,14 +145,35 @@ void main() {
         1,
       ]);
       expect(result.argsArray[6], <dynamic>[1, 0, 0, 1, 20, 30]);
+
+      final path = result.argsArray[7] as List<dynamic>;
+      expect(path[0], OPS.stroke);
+      final buffer = (path[1] as List<dynamic>).single as Float32List;
+      expect(buffer.sublist(0, 6), <double>[
+        DrawOPS.moveTo.toDouble(),
+        10,
+        20,
+        DrawOPS.lineTo.toDouble(),
+        30,
+        40,
+      ]);
+      expect(buffer.last, DrawOPS.closePath.toDouble());
+      final minMax = path[2] as Float32List;
+      expect(minMax, <double>[5, 6, 90, 100]);
     });
 
-    test('emits all basic path-painting variants', () async {
-      final result = await evaluate(
-        'S s f F f* B B* b b* n W W*',
-      );
+    test('emits a path-painting constructPath for every variant', () async {
+      final result = await evaluate('S s f F f* B B* b b* n W W*');
       expect(
         result.fnArray,
+        <int>[
+          ...List<int>.filled(10, OPS.constructPath),
+          OPS.clip,
+          OPS.eoClip,
+        ],
+      );
+      expect(
+        result.argsArray.take(10).map((args) => (args as List)[0]),
         <int>[
           OPS.stroke,
           OPS.closeStroke,
@@ -146,10 +185,21 @@ void main() {
           OPS.closeFillStroke,
           OPS.closeEOFillStroke,
           OPS.endPath,
-          OPS.clip,
-          OPS.eoClip,
         ],
       );
+      // `s`, `b` and `b*` close the (empty) path before painting it.
+      expect(result.argsArray[1], <dynamic>[
+        OPS.closeStroke,
+        <dynamic>[
+          Float32List.fromList(<double>[4])
+        ],
+        Float32List.fromList(f32BboxInit),
+      ]);
+      expect(result.argsArray[0], <dynamic>[
+        OPS.stroke,
+        <dynamic>[null],
+        null,
+      ]);
     });
 
     test('emits text positioning and state operators', () async {
@@ -174,39 +224,27 @@ void main() {
           OPS.endText,
         ],
       );
+      final textMatrix = result.argsArray[9].single;
+      expect(textMatrix, isA<Float32List>());
+      expect(textMatrix, <double>[1, 0, 0, 1, 40, 50]);
     });
 
-    test('preserves literal and spaced text operands', () async {
-      final result = await evaluate(
-        'BT (hello) Tj [(A) -120 (V)] TJ (line) \' '
-        '2 3 (spaced) " ET',
-      );
-      expect(result.fnArray, contains(OPS.showText));
-      expect(result.fnArray, contains(OPS.showSpacedText));
-      expect(result.fnArray, contains(OPS.nextLineShowText));
-      expect(result.fnArray, contains(OPS.nextLineSetSpacingShowText));
-      expect(result.argsArray[result.fnArray.indexOf(OPS.showText)],
-          <dynamic>['hello']);
+    test('rejects text operators without a font (upstream)', () async {
       expect(
-        result.argsArray[result.fnArray.indexOf(OPS.showSpacedText)],
-        <dynamic>[
-          <dynamic>['A', -120, 'V'],
-        ],
+        () => evaluate('BT (hello) Tj ET'),
+        throwsA(isA<FormatError>()),
       );
+      final result = await evaluate(
+        'BT (hello) Tj [(A) -120 (V)] TJ (line) \' 2 3 (spaced) " ET',
+        options: <String, dynamic>{'ignoreErrors': true},
+      );
+      expect(result.fnArray, <int>[OPS.beginText, OPS.endText]);
     });
 
     test('registers a font dependency and replaces its resource name',
         () async {
-      final fonts = dictionary(<String, dynamic>{
-        'F1': dictionary(<String, dynamic>{
-          'Type': Name.get('Font'),
-          'Subtype': Name.get('Type1'),
-          'BaseFont': Name.get('Helvetica'),
-        }),
-      });
-      final resources = dictionary(<String, dynamic>{'Font': fonts});
-      final result =
-          await evaluate('BT /F1 12 Tf (Hello) Tj ET', resources: resources);
+      final result = await evaluate('BT /F1 12 Tf (Hello) Tj ET',
+          resources: fontResources());
       expect(result.fnArray.first, OPS.beginText);
       expect(result.fnArray, contains(OPS.dependency));
       final setFont = result.fnArray.indexOf(OPS.setFont);
@@ -217,14 +255,9 @@ void main() {
 
     test('reuses a dependency for repeated selection of the same font',
         () async {
-      final font =
-          dictionary(<String, dynamic>{'BaseFont': Name.get('Helvetica')});
-      final resources = dictionary(<String, dynamic>{
-        'Font': dictionary(<String, dynamic>{'F1': font}),
-      });
       final result = await evaluate(
         'BT /F1 10 Tf (a) Tj /F1 20 Tf (b) Tj ET',
-        resources: resources,
+        resources: fontResources(),
       );
       final fontOps = <int>[];
       for (var i = 0; i < result.fnArray.length; i++) {
@@ -270,10 +303,13 @@ void main() {
       expect(entries.any((e) => e[0] == 'ca' && e[1] == 0.25), isTrue);
     });
 
-    test('preserves unresolved graphics-state operations', () async {
-      final result = await evaluate('/Missing gs');
-      expect(result.fnArray, <int>[OPS.setGState]);
-      expect((result.argsArray.single.single as Name).name, 'Missing');
+    test('rejects unresolved graphics states unless ignoring errors', () async {
+      expect(() => evaluate('/Missing gs'), throwsA(isA<FormatError>()));
+      final result = await evaluate(
+        '/Missing gs',
+        options: <String, dynamic>{'ignoreErrors': true},
+      );
+      expect(result.fnArray, isEmpty);
     });
 
     test('expands a Form XObject between begin and end operations', () async {
@@ -291,9 +327,7 @@ void main() {
         result.fnArray,
         <int>[
           OPS.paintFormXObjectBegin,
-          OPS.moveTo,
-          OPS.lineTo,
-          OPS.stroke,
+          OPS.constructPath,
           OPS.paintFormXObjectEnd,
         ],
       );
@@ -311,24 +345,22 @@ void main() {
         });
       final resources = dictionary(<String, dynamic>{
         'Font': dictionary(<String, dynamic>{
-          'F1': dictionary(<String, dynamic>{
-            'BaseFont': Name.get('Courier'),
-          }),
+          'F1': helvetica(baseFont: 'Courier'),
         }),
         'XObject': dictionary(<String, dynamic>{'Fm': form}),
       });
       final result = await evaluate('/Fm Do', resources: resources);
       expect(result.fnArray, contains(OPS.setFont));
       expect(result.fnArray, contains(OPS.showText));
+      final setFont = result.fnArray.indexOf(OPS.setFont);
+      expect(result.argsArray[setFont][0], isNot('g_font_error'));
     });
 
     test('uses local Form resources in preference to parent resources',
         () async {
       final localResources = dictionary(<String, dynamic>{
         'Font': dictionary(<String, dynamic>{
-          'F1': dictionary(<String, dynamic>{
-            'BaseFont': Name.get('Times-Roman'),
-          }),
+          'F1': helvetica(baseFont: 'Times-Roman'),
         }),
       });
       final form = StringStream('BT /F1 8 Tf (local) Tj ET')
@@ -342,9 +374,11 @@ void main() {
       });
       final result = await evaluate('/Fm Do', resources: resources);
       expect(result.fnArray, contains(OPS.setFont));
+      final setFont = result.fnArray.indexOf(OPS.setFont);
+      expect(result.argsArray[setFont][0], isNot('g_font_error'));
     });
 
-    test('registers image XObjects with width and height', () async {
+    test('inlines image XObject pixels without a handler', () async {
       final image = Stream(Uint8List.fromList(<int>[10, 20, 30]))
         ..dict = dictionary(<String, dynamic>{
           'Subtype': Name.get('Image'),
@@ -358,73 +392,76 @@ void main() {
       });
       final result = await evaluate('/Im1 Do', resources: resources);
       expect(result.fnArray, <int>[OPS.paintImageXObject]);
-      expect(result.argsArray.last.single['width'], 1);
-      expect(result.argsArray.last.single['height'], 1);
+      final args = result.argsArray.last as List<dynamic>;
+      expect(args.sublist(1), <dynamic>[1, 1]);
+      expect(args.first['width'], 1);
+      expect(args.first['height'], 1);
       expect(
-        result.argsArray.last.single['data'],
+        args.first['data'],
         orderedEquals(<int>[10, 20, 30, 255]),
       );
     });
 
-    test('preserves unresolved XObject operations', () async {
-      final result = await evaluate('/Missing Do');
-      expect(result.fnArray, <int>[OPS.paintXObject]);
-      expect((result.argsArray.single.single as Name).name, 'Missing');
+    test('rejects unresolved XObjects unless ignoring errors', () async {
+      expect(() => evaluate('/Missing Do'), throwsA(isA<FormatError>()));
+      final result = await evaluate(
+        '/Missing Do',
+        options: <String, dynamic>{'ignoreErrors': true},
+      );
+      expect(result.fnArray, isEmpty);
     });
 
-    test('emits device color operators unchanged', () async {
+    test('converts device colors to RGB hex strings', () async {
       final result = await evaluate(
-        '0.5 G 0.25 g 1 0 0 RG 0 1 0 rg '
-        '0 0.5 1 0 K 1 0 0.25 0 k',
+        '1 G 0 g 1 0 0 RG 0 1 0 rg '
+        '0 0 0 0 K 0 0 0 1 k',
       );
       expect(
         result.fnArray,
         <int>[
-          OPS.setStrokeGray,
-          OPS.setFillGray,
           OPS.setStrokeRGBColor,
           OPS.setFillRGBColor,
-          OPS.setStrokeCMYKColor,
-          OPS.setFillCMYKColor,
+          OPS.setStrokeRGBColor,
+          OPS.setFillRGBColor,
+          OPS.setStrokeRGBColor,
+          OPS.setFillRGBColor,
         ],
       );
-      expect(result.argsArray[2], <dynamic>[1, 0, 0]);
-      expect(result.argsArray[5], <dynamic>[1, 0, 0.25, 0]);
+      expect(result.argsArray[0], <dynamic>['#ffffff']);
+      expect(result.argsArray[1], <dynamic>['#000000']);
+      expect(result.argsArray[2], <dynamic>['#ff0000']);
+      expect(result.argsArray[3], <dynamic>['#00ff00']);
+      expect(result.argsArray[4], <dynamic>['#ffffff']);
+      expect((result.argsArray[5] as List).single, startsWith('#'));
     });
 
-    test('emits color-space and generic color operators', () async {
+    test('uses the current color space for generic color operators', () async {
       final result = await evaluate(
-        '/DeviceRGB CS /DeviceCMYK cs 0.1 0.2 0.3 SC '
-        '0.1 0.2 0.3 0.4 scn',
+        '/DeviceRGB CS /DeviceGray cs 1 0 0 SC 1 scn 0 0 1 sc',
       );
       expect(
         result.fnArray,
         <int>[
-          OPS.setStrokeColorSpace,
-          OPS.setFillColorSpace,
-          OPS.setStrokeColor,
-          OPS.setFillColorN,
+          OPS.setStrokeRGBColor,
+          OPS.setFillRGBColor,
+          OPS.setFillRGBColor,
         ],
       );
+      expect(result.argsArray[0], <dynamic>['#ff0000']);
+      expect(result.argsArray[1], <dynamic>['#ffffff']);
+      // `sc` uses the first component of the DeviceGray color space.
+      expect(result.argsArray[2], <dynamic>['#000000']);
     });
 
-    test('emits marked-point and compatibility operators', () async {
+    test('drops operators that are no-ops in CanvasGraphics', () async {
       final result = await evaluate('/Point MP /Point << /MCID 3 >> DP BX EX');
-      expect(
-        result.fnArray,
-        <int>[
-          OPS.markPoint,
-          OPS.markPointProps,
-          OPS.beginCompat,
-          OPS.endCompat,
-        ],
-      );
+      expect(result.fnArray, isEmpty);
     });
 
     test('consults the execution context while evaluating', () async {
       final task = _Task();
       await evaluate('q 1 0 0 1 0 0 cm Q', task: task);
-      expect(task.checks, 3);
+      expect(task.checks, greaterThan(0));
     });
 
     test('propagates cancellation from the execution context', () async {
@@ -437,162 +474,109 @@ void main() {
   });
 
   group('PartialEvaluator.getTextContent', () {
+    Future<Map<String, dynamic>> textContent(
+      String source, {
+      Dict? resources,
+    }) {
+      return evaluator().getTextContent(
+        stream: StringStream(source),
+        resources: resources ?? fontResources(),
+      );
+    }
+
+    List<Map<String, dynamic>> items(Map<String, dynamic> content) =>
+        (content['items'] as List).cast<Map<String, dynamic>>();
+
     test('extracts a basic text-show operation', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream('BT /F1 12 Tf 10 20 Td (Hello) Tj ET'),
-      );
-      final items = result['items'] as List<dynamic>;
-      expect(items, hasLength(1));
-      expect(items.single['str'], 'Hello');
-      expect(items.single['fontName'], 'F1');
-      expect(items.single['width'], 30);
-      expect(items.single['height'], 12);
-      expect(items.single['transform'][4], 10);
-      expect(items.single['transform'][5], 20);
+      final result = await textContent('BT /F1 12 Tf 10 20 Td (Hello) Tj ET');
+      final item = items(result).single;
+      expect(item['str'], 'Hello');
+      expect(item['dir'], 'ltr');
+      expect(item['fontName'], startsWith('g_p2_f'));
+      expect(item['width'], closeTo(30, 1e-9));
+      expect(item['height'], closeTo(12, 1e-9));
+      expect(item['transform'][4], 10);
+      expect(item['transform'][5], 20);
+      expect(item['hasEOL'], isFalse);
+      expect(result['styles'], contains(item['fontName']));
     });
 
-    test('extracts and joins strings in a TJ array', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream(
-          'BT /F1 10 Tf [(A) -100 (V) 50 (A)] TJ ET',
-        ),
-      );
-      final item = (result['items'] as List<dynamic>).single;
+    test('joins the strings of a TJ array', () async {
+      final result =
+          await textContent('BT /F1 10 Tf [(A) -100 (V) 50 (A)] TJ ET');
+      final item = items(result).single;
       expect(item['str'], 'AVA');
-      expect(item['width'], closeTo(15.5, 0.001));
+      expect(item['width'], closeTo(15.5, 1e-6));
     });
 
-    test('accounts for character and word spacing', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream(
-          'BT /F1 10 Tf 2 Tc 3 Tw (A B) Tj ET',
-        ),
+    test('inserts a space for a word-spacing gap', () async {
+      final result = await textContent('BT /F1 10 Tf 0.5 Tw (A B) Tj ET');
+      final item = items(result).single;
+      expect(item['str'], 'A B');
+      expect(item['width'], closeTo(15.5, 1e-6));
+    });
+
+    test('splits a chunk on a large horizontal gap', () async {
+      final result = await textContent('BT /F1 10 Tf [(A) -2000 (B)] TJ ET');
+      expect(
+        items(result).map((item) => item['str']),
+        <String>['A', ' ', 'B'],
       );
-      final item = (result['items'] as List<dynamic>).single;
-      expect(item['width'], 22);
+      expect(items(result)[1]['width'], closeTo(20, 1e-6));
     });
 
     test('accounts for horizontal scaling', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream('BT /F1 10 Tf 50 Tz (abcd) Tj ET'),
-      );
-      final item = (result['items'] as List<dynamic>).single;
-      expect(item['width'], 10);
+      final result = await textContent('BT /F1 10 Tf 50 Tz (abcd) Tj ET');
+      final item = items(result).single;
+      expect(item['width'], closeTo(10, 1e-6));
       expect(item['transform'][0], 5);
     });
 
-    test('moves to the next text line using leading', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream(
-          'BT /F1 10 Tf 12 TL 20 100 Td (one) Tj T* (two) Tj ET',
-        ),
+    test('marks the end of a line', () async {
+      final result = await textContent(
+        'BT /F1 10 Tf 12 TL 20 100 Td (one) Tj T* (two) Tj ET',
       );
-      final items = result['items'] as List<dynamic>;
-      expect(items, hasLength(2));
-      expect(items[0]['transform'][5], 100);
-      expect(items[1]['transform'][5], 88);
+      final list = items(result);
+      expect(list, hasLength(2));
+      expect(list[0]['str'], 'one');
+      expect(list[0]['hasEOL'], isTrue);
+      expect(list[0]['transform'][5], 100);
+      expect(list[1]['transform'][5], 88);
     });
 
-    test('handles quote operator as next-line text', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream(
-          "BT /F1 10 Tf 10 TL 0 50 Td (first) Tj (second) ' ET",
-        ),
+    test('handles the quote operators', () async {
+      final result = await textContent(
+        "BT /F1 10 Tf 10 TL 0 50 Td (first) Tj (second) ' "
+        '0.5 0.05 (third) " ET',
       );
-      final items = result['items'] as List<dynamic>;
-      expect(items[1]['str'], 'second');
-      expect(items[1]['hasEOL'], isTrue);
-      expect(items[1]['transform'][5], 40);
-    });
-
-    test('handles double-quote spacing and next-line text', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream(
-          'BT /F1 10 Tf 10 TL 0 50 Td 4 2 (second) " ET',
-        ),
+      expect(
+        items(result).map((item) => item['str']),
+        <String>['first', 'second', 'third'],
       );
-      final item = (result['items'] as List<dynamic>).single;
-      expect(item['str'], 'second');
-      expect(item['hasEOL'], isTrue);
-      expect(item['transform'][5], 40);
+      expect(items(result)[1]['transform'][5], 40);
+      expect(items(result)[2]['transform'][5], 30);
     });
 
     test('applies text rise to the reported transform', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream(
-          'BT /F1 10 Tf 1 0 0 1 5 6 Tm 3 Ts (up) Tj ET',
-        ),
-      );
-      final item = (result['items'] as List<dynamic>).single;
+      final result =
+          await textContent('BT /F1 10 Tf 1 0 0 1 5 6 Tm 3 Ts (up) Tj ET');
+      final item = items(result).single;
       expect(item['transform'][4], 5);
       expect(item['transform'][5], 9);
     });
 
-    test('advances the text matrix after each item', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream(
-          'BT /F1 10 Tf 1 0 0 1 0 0 Tm (ab) Tj (cd) Tj ET',
-        ),
-      );
-      final items = result['items'] as List<dynamic>;
-      expect(items[0]['transform'][4], 0);
-      expect(items[1]['transform'][4], 10);
-    });
-
-    test('creates a style entry from the font dictionary', () async {
-      final descriptor = dictionary(<String, dynamic>{
-        'Ascent': 750,
-        'Descent': -250,
-      });
-      final font = dictionary(<String, dynamic>{
-        'BaseFont': Name.get('MyFont'),
-        'FontDescriptor': descriptor,
-      });
-      final resources = dictionary(<String, dynamic>{
-        'Font': dictionary(<String, dynamic>{'F7': font}),
-      });
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream('BT /F7 12 Tf (hello) Tj ET'),
-        resources: resources,
-      );
-      final style = (result['styles'] as Map<String, dynamic>)['F7'];
-      expect(style['fontFamily'], 'MyFont');
-      expect(style['ascent'], 0.75);
-      expect(style['descent'], -0.25);
+    test('creates a style entry from the translated font', () async {
+      final result = await textContent('BT /F1 12 Tf (hello) Tj ET');
+      final fontName = items(result).single['fontName'] as String;
+      final style = (result['styles'] as Map<String, dynamic>)[fontName];
+      expect(style['fontFamily'], 'sans-serif');
       expect(style['vertical'], isFalse);
     });
 
-    test('uses sensible style defaults without a descriptor', () async {
-      final resources = dictionary(<String, dynamic>{
-        'Font': dictionary(<String, dynamic>{
-          'F1': dictionary(<String, dynamic>{
-            'BaseFont': Name.get('Helvetica'),
-          }),
-        }),
-      });
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream('BT /F1 12 Tf (hello) Tj ET'),
-        resources: resources,
-      );
-      final style = (result['styles'] as Map<String, dynamic>)['F1'];
-      expect(style['fontFamily'], 'Helvetica');
-      expect(style['ascent'], 0.8);
-      expect(style['descent'], -0.2);
-    });
-
     test('returns empty collections for a graphics-only stream', () async {
-      final result = await evaluator().getTextContent(
-        contentStream: StringStream('0 0 m 10 10 l S'),
-      );
+      final result = await textContent('0 0 m 10 10 l S');
       expect(result['items'], isEmpty);
       expect(result['styles'], isEmpty);
-    });
-
-    test('rejects a non-stream content source', () async {
-      expect(
-        () => evaluator().getTextContent(contentStream: 'not a stream'),
-        throwsArgumentError,
-      );
     });
   });
 
@@ -603,22 +587,34 @@ void main() {
           'GS': dictionary(<String, dynamic>{'BM': Name.get('Multiply')}),
         }),
       });
-      expect(evaluator().hasBlendModes(resources, <dynamic>{}), isTrue);
+      expect(evaluator().hasBlendModes(resources, RefSet()), isTrue);
     });
 
-    test('accepts normal and compatible blend modes', () {
+    test('accepts the Normal blend mode and remembers processed refs', () {
+      final gs = dictionary(<String, dynamic>{'BM': Name.get('Normal')})
+        ..objId = Ref(7, 0);
+      final resources = dictionary(<String, dynamic>{
+        'ExtGState': dictionary(<String, dynamic>{'A': gs}),
+      })
+        ..objId = Ref(8, 0);
+      final processed = RefSet();
+      expect(evaluator().hasBlendModes(resources, processed), isFalse);
+      expect(processed.has(Ref(7, 0)), isTrue);
+      expect(processed.has(Ref(8, 0)), isTrue);
+      // A known blend-mode-free resource dictionary is skipped.
+      expect(evaluator().hasBlendModes(resources, processed), isFalse);
+    });
+
+    test('treats Compatible as a blend mode (upstream)', () {
       final resources = dictionary(<String, dynamic>{
         'ExtGState': dictionary(<String, dynamic>{
-          'A': dictionary(<String, dynamic>{'BM': Name.get('Normal')}),
           'B': dictionary(<String, dynamic>{'BM': Name.get('Compatible')}),
         }),
       });
-      final processed = <dynamic>{};
-      expect(evaluator().hasBlendModes(resources, processed), isFalse);
-      expect(processed, isNotEmpty);
+      expect(evaluator().hasBlendModes(resources, RefSet()), isTrue);
     });
 
-    test('finds a supported blend mode inside an array', () {
+    test('finds a blend mode inside an array', () {
       final resources = dictionary(<String, dynamic>{
         'ExtGState': dictionary(<String, dynamic>{
           'GS': dictionary(<String, dynamic>{
@@ -626,7 +622,7 @@ void main() {
           }),
         }),
       });
-      expect(evaluator().hasBlendModes(resources, <dynamic>{}), isTrue);
+      expect(evaluator().hasBlendModes(resources, RefSet()), isTrue);
     });
 
     test('descends into Form XObject resources', () {
@@ -643,13 +639,13 @@ void main() {
       final resources = dictionary(<String, dynamic>{
         'XObject': dictionary(<String, dynamic>{'Fm': form}),
       });
-      expect(evaluator().hasBlendModes(resources, <dynamic>{}), isTrue);
+      expect(evaluator().hasBlendModes(resources, RefSet()), isTrue);
     });
 
     test('returns false for missing or malformed resources', () {
-      expect(evaluator().hasBlendModes(null, <dynamic>{}), isFalse);
-      expect(evaluator().hasBlendModes('bad', <dynamic>{}), isFalse);
-      expect(evaluator().hasBlendModes(Dict(), <dynamic>{}), isFalse);
+      expect(evaluator().hasBlendModes(null, RefSet()), isFalse);
+      expect(evaluator().hasBlendModes('bad', RefSet()), isFalse);
+      expect(evaluator().hasBlendModes(Dict(), RefSet()), isFalse);
     });
   });
 }

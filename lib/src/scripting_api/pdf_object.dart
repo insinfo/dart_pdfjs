@@ -16,5 +16,8 @@ class PDFObject {
   final Map<String, dynamic> expandos = <String, dynamic>{};
 
   final ScriptingSend? send;
-  final Object? id;
+
+  /// Identifier of the object on the host side (`_id` in pdf.js). It is
+  /// mutable because radio buttons switch it to the checked widget.
+  Object? id;
 }

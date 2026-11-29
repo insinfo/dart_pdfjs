@@ -2,7 +2,7 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/display/api_utils.dart';
+import 'package:dart_pdfjs/src/display/api_utils.dart';
 import 'package:test/test.dart';
 
 void main() {

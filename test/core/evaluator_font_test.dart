@@ -3,13 +3,14 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/evaluator.dart';
-import 'package:pdfjs/src/core/font_translation.dart';
-import 'package:pdfjs/src/core/operator_list.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
-import 'package:pdfjs/src/core/xref.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/evaluator.dart';
+import 'package:dart_pdfjs/src/core/font_translation.dart';
+import 'package:dart_pdfjs/src/core/fonts.dart' show Glyph;
+import 'package:dart_pdfjs/src/core/operator_list.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/xref.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 
 Dict dict(Map<String, dynamic> values) {
@@ -56,8 +57,8 @@ Future<OperatorList> evaluateFont(String content, Dict font,
   );
   final result = OperatorList(RenderingIntentFlag.opList);
   await evaluator.getOperatorList(
-    contentStream: StringStream(content),
-    executionContext: null,
+    stream: StringStream(content),
+    task: null,
     operatorList: result,
     resources: resources,
   );
@@ -324,7 +325,7 @@ void main() {
   });
 
   group('PartialEvaluator font integration', () {
-    test('turns Tj strings into display glyph records', () async {
+    test('turns Tj strings into display glyphs', () async {
       final result = await evaluateFont(
         'BT /F1 12 Tf (ABC) Tj ET',
         simpleFont(
@@ -334,14 +335,14 @@ void main() {
         ),
       );
       final args = textArguments(result, OPS.showText);
-      final glyphs = args.single as List<dynamic>;
+      final glyphs = (args.single as List<dynamic>).cast<Glyph>();
       expect(glyphs, hasLength(3));
-      expect(glyphs[0]['unicode'], 'A');
-      expect(glyphs[1]['width'], 610);
-      expect(glyphs[2]['originalCharCode'], 67);
+      expect(glyphs[0].unicode, 'A');
+      expect(glyphs[1].width, 610);
+      expect(glyphs[2].originalCharCode, 67);
     });
 
-    test('preserves numeric positioning adjustments in TJ', () async {
+    test('combines TJ strings and adjustments into one showText', () async {
       final result = await evaluateFont(
         'BT /F1 10 Tf [(A) -120 (V)] TJ ET',
         simpleFont(
@@ -350,15 +351,16 @@ void main() {
           widths: List<num>.filled(22, 500),
         ),
       );
+      expect(result.fnArray, isNot(contains(OPS.showSpacedText)));
       final glyphs =
-          textArguments(result, OPS.showSpacedText).single as List<dynamic>;
+          textArguments(result, OPS.showText).single as List<dynamic>;
       expect(glyphs, hasLength(3));
-      expect(glyphs[0]['unicode'], 'A');
+      expect((glyphs[0] as Glyph).unicode, 'A');
       expect(glyphs[1], -120);
-      expect(glyphs[2]['unicode'], 'V');
+      expect((glyphs[2] as Glyph).unicode, 'V');
     });
 
-    test('translates quote and double-quote text operators', () async {
+    test('expands the quote and double-quote text operators', () async {
       final result = await evaluateFont(
         "BT /F1 10 Tf (A) ' 2 3 (B) \" ET",
         simpleFont(
@@ -367,16 +369,27 @@ void main() {
           widths: const <num>[500, 600],
         ),
       );
-      final quote =
-          textArguments(result, OPS.nextLineShowText).single as List<dynamic>;
-      final doubleQuote =
-          textArguments(result, OPS.nextLineSetSpacingShowText)[2]
-              as List<dynamic>;
-      expect(quote.single['unicode'], 'A');
-      expect(doubleQuote.single['unicode'], 'B');
+      expect(result.fnArray, <int>[
+        OPS.beginText,
+        OPS.dependency,
+        OPS.setFont,
+        OPS.nextLine,
+        OPS.showText,
+        OPS.nextLine,
+        OPS.setWordSpacing,
+        OPS.setCharSpacing,
+        OPS.showText,
+        OPS.endText,
+      ]);
+      expect(result.argsArray[6], <dynamic>[2]);
+      expect(result.argsArray[7], <dynamic>[3]);
+      final quote = result.argsArray[4].single as List<dynamic>;
+      final doubleQuote = result.argsArray[8].single as List<dynamic>;
+      expect((quote.single as Glyph).unicode, 'A');
+      expect((doubleQuote.single as Glyph).unicode, 'B');
     });
 
-    test('publishes translated metadata through the handler', () async {
+    test('publishes the translated font through the handler', () async {
       final handler = RecordingHandler();
       final result = await evaluateFont(
         'BT /F1 8 Tf (A) Tj ET',
@@ -389,10 +402,10 @@ void main() {
       final payload = handler.calls.single[1] as List<dynamic>;
       expect(payload[0], startsWith('g_p4_f'));
       expect(payload[1], 'Font');
-      expect(payload[2]['name'], 'Helvetica');
+      expect(payload[2], isA<Map>());
     });
 
-    test('reuses font translation and dependency for repeated Tf', () async {
+    test('sends a font once and reuses it for repeated Tf', () async {
       final handler = RecordingHandler();
       final result = await evaluateFont(
         'BT /F1 8 Tf (A) Tj /F1 16 Tf (B) Tj ET',
@@ -404,21 +417,18 @@ void main() {
         handler: handler,
       );
       expect(result.dependencies, hasLength(1));
-      expect(handler.calls, hasLength(2));
-      final ids =
-          handler.calls.map((call) => (call[1] as List<dynamic>)[0]).toSet();
-      expect(ids, hasLength(1));
+      expect(handler.calls, hasLength(1));
       final texts = <List<dynamic>>[];
       for (var i = 0; i < result.fnArray.length; i++) {
         if (result.fnArray[i] == OPS.showText) {
           texts.add(result.argsArray[i].single as List<dynamic>);
         }
       }
-      expect(texts[0].single['unicode'], 'A');
-      expect(texts[1].single['unicode'], 'B');
+      expect((texts[0].single as Glyph).unicode, 'A');
+      expect((texts[1].single as Glyph).unicode, 'B');
     });
 
-    test('keeps raw text when a font resource is missing', () async {
+    test('uses the error font when a font resource is missing', () async {
       final resources = dict(<String, dynamic>{'Font': Dict()});
       final evaluator = PartialEvaluator(
         xref: XRef(StringStream(''), null),
@@ -426,12 +436,13 @@ void main() {
       );
       final result = OperatorList(RenderingIntentFlag.opList);
       await evaluator.getOperatorList(
-        contentStream: StringStream('BT /Missing 12 Tf (raw) Tj ET'),
-        executionContext: null,
+        stream: StringStream('BT /Missing 12 Tf (raw) Tj ET'),
+        task: null,
         operatorList: result,
         resources: resources,
       );
-      expect(textArguments(result, OPS.showText), <dynamic>['raw']);
+      expect(textArguments(result, OPS.setFont), <dynamic>['g_font_error', 12]);
+      expect(textArguments(result, OPS.showText), <dynamic>[<dynamic>[]]);
     });
   });
 }

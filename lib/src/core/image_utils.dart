@@ -8,7 +8,9 @@ abstract class BaseLocalCache {
   BaseLocalCache({bool onlyRefs = false}) : _onlyRefs = onlyRefs;
 
   final bool _onlyRefs;
-  final Map<String, Ref> _nameRefMap = <String, Ref>{};
+  // Values are `Ref`s or object ids (`"5R"`): both key the RefSetCache
+  // through `toString()`, as in pdf.js.
+  final Map<String, Object> _nameRefMap = <String, Object>{};
   final Map<String, dynamic> _imageMap = <String, dynamic>{};
   final RefSetCache _imageCache = RefSetCache();
 
@@ -23,17 +25,17 @@ abstract class BaseLocalCache {
     return _imageMap[name];
   }
 
-  dynamic getByRef(Ref? ref) {
+  dynamic getByRef(Object? ref) {
     if (ref == null) return null;
     return _imageCache.get(ref);
   }
 
-  void set(String? name, Ref? ref, dynamic data);
+  void set(String? name, Object? ref, dynamic data);
 }
 
 class LocalImageCache extends BaseLocalCache {
   @override
-  void set(String? name, Ref? ref, dynamic data) {
+  void set(String? name, Object? ref, dynamic data) {
     if (name == null) {
       throw ArgumentError('LocalImageCache.set - expected "name" argument.');
     }
@@ -54,7 +56,7 @@ class LocalImageCache extends BaseLocalCache {
 
 class LocalColorSpaceCache extends BaseLocalCache {
   @override
-  void set(String? name, Ref? ref, dynamic data) {
+  void set(String? name, Object? ref, dynamic data) {
     if (name == null && ref == null) {
       throw ArgumentError(
         'LocalColorSpaceCache.set - expected "name" and/or "ref" argument.',
@@ -83,7 +85,7 @@ class LocalFunctionCache extends BaseLocalCache {
   LocalFunctionCache() : super(onlyRefs: true);
 
   @override
-  void set(String? name, Ref? ref, dynamic data) {
+  void set(String? name, Object? ref, dynamic data) {
     if (ref == null) {
       throw ArgumentError('LocalFunctionCache.set - expected "ref" argument.');
     }
@@ -96,7 +98,7 @@ class LocalFunctionCache extends BaseLocalCache {
 
 class LocalGStateCache extends BaseLocalCache {
   @override
-  void set(String? name, Ref? ref, dynamic data) {
+  void set(String? name, Object? ref, dynamic data) {
     if (name == null) {
       throw ArgumentError('LocalGStateCache.set - expected "name" argument.');
     }
@@ -119,7 +121,7 @@ class LocalTilingPatternCache extends BaseLocalCache {
   LocalTilingPatternCache() : super(onlyRefs: true);
 
   @override
-  void set(String? name, Ref? ref, dynamic data) {
+  void set(String? name, Object? ref, dynamic data) {
     if (ref == null) {
       throw ArgumentError('LocalTilingPatternCache.set - expected "ref" argument.');
     }
@@ -134,7 +136,7 @@ class RegionalImageCache extends BaseLocalCache {
   RegionalImageCache() : super(onlyRefs: true);
 
   @override
-  void set(String? name, Ref? ref, dynamic data) {
+  void set(String? name, Object? ref, dynamic data) {
     if (ref == null) {
       throw ArgumentError('RegionalImageCache.set - expected "ref" argument.');
     }
@@ -178,7 +180,7 @@ class GlobalImageCache {
     return _byteSize >= maxByteSize;
   }
 
-  bool shouldCache(Ref ref, int pageIndex) {
+  bool shouldCache(Object ref, int pageIndex) {
     var pageIndexSet = _refCache.get(ref) as Set<int>?;
     if (pageIndexSet == null) {
       pageIndexSet = <int>{};
@@ -195,15 +197,15 @@ class GlobalImageCache {
     return true;
   }
 
-  void addDecodeFailed(Ref ref) {
+  void addDecodeFailed(Object ref) {
     _decodeFailedSet.put(ref);
   }
 
-  bool hasDecodeFailed(Ref ref) {
+  bool hasDecodeFailed(Object ref) {
     return _decodeFailedSet.has(ref);
   }
 
-  void addByteSize(Ref ref, int byteSize) {
+  void addByteSize(Object ref, int byteSize) {
     final imageData = _imageCache.get(ref);
     if (imageData == null) {
       return;
@@ -223,7 +225,7 @@ class GlobalImageCache {
     } catch (_) {}
   }
 
-  dynamic getData(Ref ref, int pageIndex) {
+  dynamic getData(Object ref, int pageIndex) {
     final pageIndexSet = _refCache.get(ref) as Set<int>?;
     if (pageIndexSet == null || pageIndexSet.length < numPagesThreshold) {
       return null;
@@ -236,7 +238,7 @@ class GlobalImageCache {
     return imageData;
   }
 
-  void setData(Ref ref, dynamic data) {
+  void setData(Object ref, dynamic data) {
     if (!_refCache.has(ref)) {
       throw StateError(
         'GlobalImageCache.setData - expected "shouldCache" to have been called.',

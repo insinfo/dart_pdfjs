@@ -2,11 +2,11 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/document.dart';
-import 'package:pdfjs/src/core/pdf_manager.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
-import 'package:pdfjs/src/core/xref.dart';
+import 'package:dart_pdfjs/src/core/document.dart';
+import 'package:dart_pdfjs/src/core/pdf_manager.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/xref.dart';
 import 'package:test/test.dart';
 
 class _FakePdfManager extends BasePdfManager {

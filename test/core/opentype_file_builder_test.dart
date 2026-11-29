@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/opentype_file_builder.dart';
+import 'package:dart_pdfjs/src/core/opentype_file_builder.dart';
 
 void main() {
   group('OpenTypeFileBuilder', () {

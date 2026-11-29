@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/jpeg_arithmetic_decoder.dart';
-import 'package:pdfjs/src/core/jpeg_decoder.dart';
+import 'package:dart_pdfjs/src/core/jpeg_arithmetic_decoder.dart';
+import 'package:dart_pdfjs/src/core/jpeg_decoder.dart';
 import 'package:test/test.dart';
 
 Uint8List frame(int marker,

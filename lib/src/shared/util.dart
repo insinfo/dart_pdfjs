@@ -490,7 +490,24 @@ Uri? createValidAbsoluteUrl(
   if (!absoluteUrl.hasScheme || !_isValidProtocol(absoluteUrl)) {
     return null;
   }
-  return absoluteUrl;
+  return _normalizeLikeUrlHref(absoluteUrl);
+}
+
+const Set<String> _specialSchemes = {'http', 'https', 'ws', 'wss', 'ftp', 'file'};
+
+/// Applies the parts of the WHATWG URL serialization (`URL.href`) that Dart's
+/// [Uri] doesn't: special-scheme URLs get a `/` path when it is empty, and
+/// their dot segments are removed. (Host lowercasing and default-port removal
+/// are already done by [Uri].)
+Uri _normalizeLikeUrlHref(Uri uri) {
+  if (!_specialSchemes.contains(uri.scheme)) {
+    return uri;
+  }
+  var result = uri;
+  if (result.hasAuthority && result.path.isEmpty) {
+    result = result.replace(path: '/');
+  }
+  return result.normalizePath();
 }
 
 int objectSize(Map<String, dynamic> obj) => obj.length;
@@ -1024,16 +1041,18 @@ class Util {
     List<num> transform,
     List<num> output,
   ) {
-    final m0 = transform[0];
-    final m1 = transform[1];
-    final m2 = transform[2];
-    final m3 = transform[3];
-    final m4 = transform[4];
-    final m5 = transform[5];
-    final r0 = rect[0];
-    final r1 = rect[1];
-    final r2 = rect[2];
-    final r3 = rect[3];
+    // JavaScript numbers are doubles: computing in doubles also lets integer
+    // inputs be written into a `Float32List` output.
+    final m0 = transform[0].toDouble();
+    final m1 = transform[1].toDouble();
+    final m2 = transform[2].toDouble();
+    final m3 = transform[3].toDouble();
+    final m4 = transform[4].toDouble();
+    final m5 = transform[5].toDouble();
+    final r0 = rect[0].toDouble();
+    final r1 = rect[1].toDouble();
+    final r2 = rect[2].toDouble();
+    final r3 = rect[3].toDouble();
 
     var a0 = m0 * r0 + m4;
     var a2 = a0;
@@ -1059,14 +1078,14 @@ class Util {
       b2 += m1r2;
     }
 
-    output[0] =
-        math.min(output[0], math.min(a0, math.min(a1, math.min(a2, a3))));
-    output[1] =
-        math.min(output[1], math.min(b0, math.min(b1, math.min(b2, b3))));
-    output[2] =
-        math.max(output[2], math.max(a0, math.max(a1, math.max(a2, a3))));
-    output[3] =
-        math.max(output[3], math.max(b0, math.max(b1, math.max(b2, b3))));
+    output[0] = math.min(output[0].toDouble(),
+        math.min(a0, math.min(a1, math.min(a2, a3))));
+    output[1] = math.min(output[1].toDouble(),
+        math.min(b0, math.min(b1, math.min(b2, b3))));
+    output[2] = math.max(output[2].toDouble(),
+        math.max(a0, math.max(a1, math.max(a2, a3))));
+    output[3] = math.max(output[3].toDouble(),
+        math.max(b0, math.max(b1, math.max(b2, b3))));
   }
 
   static List<double> inverseTransform(List<num> m) {
@@ -1261,4 +1280,21 @@ class Util {
       minMax,
     );
   }
+}
+
+/// Returns a random identifier.
+///
+/// Mirrors PDF.js' `getUuid`: browsers expose `crypto.randomUUID()`, which
+/// produces an RFC 4122 version 4 UUID; the same format is generated here from
+/// a cryptographically secure source so the function also works outside the
+/// browser.
+String getUuid() {
+  final random = math.Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  // Set the version (4) and the variant (RFC 4122) bits.
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes.map((b) => hexNumbers[b]).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }

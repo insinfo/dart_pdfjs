@@ -431,7 +431,7 @@ Future<CMap> _parseCMap(CMap cMap, Lexer lexer, Future<Map<String, dynamic>> Fun
       if (ex is MissingDataException) {
         rethrow;
       }
-      print("Warning: Invalid cMap data: \$ex");
+      print("Warning: Invalid cMap data: $ex");
       continue;
     }
   }
@@ -469,7 +469,7 @@ Future<CMap> _createBuiltInCMap(String name, Future<Map<String, dynamic>> Functi
     return IdentityCMap(true, 2);
   }
   if (!builtInCmaps.contains(name)) {
-    throw Exception("Unknown CMap name: \$name");
+    throw Exception("Unknown CMap name: $name");
   }
   if (fetchBuiltInCMap == null) {
     throw Exception("Built-in CMap parameters are not provided.");

@@ -4,8 +4,7 @@
 
 import 'dart:math' as math;
 
-import 'package:pdfjs/pdfjs.dart';
-import 'package:pdfjs/src/display/display_utils.dart';
+import 'package:dart_pdfjs/pdfjs.dart';
 import 'package:web/web.dart' as web;
 
 import 'base_pdf_page_view.dart';
@@ -48,6 +47,34 @@ abstract interface class RecordedBoundingBoxes {
   double minY(int index);
   double maxY(int index);
 }
+
+/// The [RecordedBoundingBoxes] of the bounding boxes recorded by the display
+/// layer (`PDFPageProxy.recordedBBoxes`).
+final class BBoxReaderBoundingBoxes implements RecordedBoundingBoxes {
+  const BBoxReaderBoundingBoxes(this.reader);
+
+  final BBoxReader reader;
+
+  @override
+  bool isEmpty(int index) => reader.isEmpty(index);
+  @override
+  double minX(int index) => reader.minX(index);
+  @override
+  double maxX(int index) => reader.maxX(index);
+  @override
+  double minY(int index) => reader.minY(index);
+  @override
+  double maxY(int index) => reader.maxY(index);
+}
+
+/// The recorded bounding boxes [value] (a [RecordedBoundingBoxes] or a
+/// [BBoxReader]), if any.
+RecordedBoundingBoxes? asRecordedBoundingBoxes(Object? value) =>
+    switch (value) {
+      final RecordedBoundingBoxes boxes => boxes,
+      final BBoxReader reader => BBoxReaderBoundingBoxes(reader),
+      _ => null,
+    };
 
 abstract interface class DetailPageCanvas implements PageCanvas {
   Object get renderingContext;
@@ -132,6 +159,10 @@ abstract interface class DetailPageHost {
   double get maxCanvasPixels;
   double get capCanvasAreaFactor;
   bool get pdfPageLoaded;
+
+  /// The bounding boxes recorded for the page (`pdfPage.recordedBBoxes` in
+  /// pdf.js), if any.
+  Object? get pageRecordedBBoxes;
   RenderingState get renderingState;
   PDFPageDetailView? get detailView;
   void setPdfPage(Object page);
@@ -252,8 +283,8 @@ final class PDFPageDetailView extends BasePDFPageView {
   }
 
   bool Function(int)? _operationsFilter(DetailArea area) {
-    final boxes = recordedBBoxes;
-    if (!enableOptimizedPartialRendering || boxes is! RecordedBoundingBoxes) {
+    final boxes = asRecordedBoundingBoxes(pageView.pageRecordedBBoxes);
+    if (boxes == null || !enableOptimizedPartialRendering) {
       return null;
     }
     final viewport = pageView.viewport;

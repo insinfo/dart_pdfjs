@@ -1,4 +1,4 @@
-import 'package:pdfjs/src/core/bidi.dart';
+import 'package:dart_pdfjs/src/core/bidi.dart';
 import 'package:test/test.dart';
 
 void main() {

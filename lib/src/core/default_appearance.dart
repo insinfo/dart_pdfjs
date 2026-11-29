@@ -230,7 +230,20 @@ String createDefaultAppearance({
   required String fontName,
   required List<num> fontColor,
 }) {
-  return '/${escapePDFName(fontName)} $fontSize Tf ${getPdfColor(fontColor, true)}';
+  return '/${escapePDFName(fontName)} ${_jsNumber(fontSize)} Tf '
+      '${getPdfColor(fontColor, /* isFill */ true)}';
+}
+
+/// Formats [value] like the JavaScript `String(number)` conversion used by
+/// the template literals upstream (e.g. `12.0` is written as `12`).
+String _jsNumber(num value) {
+  if (value is double &&
+      value.isFinite &&
+      value == value.truncateToDouble() &&
+      value.abs() < 1e21) {
+    return value.toInt().toString();
+  }
+  return value.toString();
 }
 
 class FakeUnicodeFont {
@@ -357,5 +370,139 @@ class FakeUnicodeFont {
       }
     }
     return resources;
+  }
+
+  /// Get the position of the first char in the rect.
+  static ({List<num> coords, List<num> bbox, List<num>? matrix})
+      getFirstPositionInfo(List<num> rect, int rotation, num fontSize) {
+    final x1 = rect[0], y1 = rect[1], x2 = rect[2], y2 = rect[3];
+    var w = x2 - x1;
+    var h = y2 - y1;
+
+    if (rotation % 180 != 0) {
+      (w, h) = (h, w);
+    }
+    final lineHeight = lineFactor * fontSize;
+    final lineDescent = lineDescentFactor * fontSize;
+
+    return (
+      coords: <num>[0, h + lineDescent - lineHeight],
+      bbox: <num>[0, 0, w, h],
+      matrix: rotation != 0
+          ? getRotationMatrix(rotation, h, lineHeight)
+          : null,
+    );
+  }
+
+  /// The width of [text] in a 1000px font (`ctx.measureText(text).width`
+  /// upstream, where the text is measured with a canvas).
+  double _measureText(String text) {
+    var width = 0.0;
+    for (final rune in text.runes) {
+      width += _measureCharWidth(rune);
+    }
+    return width;
+  }
+
+  StringStream createAppearance(
+    String text,
+    List<num> rect,
+    int rotation,
+    num fontSize,
+    List<int> bgColor,
+    Object? strokeAlpha,
+  ) {
+    widths = <int, int>{};
+    final lines = <String>[];
+    var maxWidth = double.negativeInfinity;
+    for (final line in text.split(RegExp(r'\r\n?|\n'))) {
+      lines.add(line);
+      // The line width isn't the sum of the char widths, because in some
+      // languages, like arabic, it'd be wrong because of ligatures.
+      final lineWidth = _measureText(line);
+      maxWidth = math.max(maxWidth, lineWidth);
+      for (final code in line.runes) {
+        var width = widths![code];
+        if (width == null) {
+          width = _measureCharWidth(code);
+          widths![code] = width;
+          firstChar = math.min(code, firstChar);
+          lastChar = math.max(code, lastChar);
+        }
+      }
+    }
+    maxWidth *= fontSize / 1000;
+
+    final x1 = rect[0], y1 = rect[1], x2 = rect[2], y2 = rect[3];
+    var w = x2 - x1;
+    var h = y2 - y1;
+
+    if (rotation % 180 != 0) {
+      (w, h) = (h, w);
+    }
+
+    num hscale = 1;
+    if (maxWidth > w) {
+      hscale = w / maxWidth;
+    }
+    num vscale = 1;
+    final lineHeight = lineFactor * fontSize;
+    final lineDescent = lineDescentFactor * fontSize;
+    final maxHeight = lineHeight * lines.length;
+    if (maxHeight > h) {
+      vscale = h / maxHeight;
+    }
+    final fscale = math.min(hscale, vscale);
+    final newFontSize = fontSize * fscale;
+
+    final buffer = <String>[
+      'q',
+      '0 0 ${numberToString(w)} ${numberToString(h)} re W n',
+      'BT',
+      '1 0 0 1 0 ${numberToString(h + lineDescent)} Tm 0 Tc '
+          '${getPdfColor(bgColor, /* isFill */ true)}',
+      '/${fontName.name} ${numberToString(newFontSize)} Tf',
+    ];
+
+    final resources = this.resources;
+    final alpha =
+        strokeAlpha is num && strokeAlpha >= 0 && strokeAlpha <= 1
+            ? strokeAlpha
+            : 1;
+
+    if (alpha != 1) {
+      buffer.add('/R0 gs');
+      final extGState = Dict(xref);
+      final r0 = Dict(xref);
+      r0.set('ca', alpha);
+      r0.set('CA', alpha);
+      r0.setIfName('Type', 'ExtGState');
+      extGState.set('R0', r0);
+      resources.set('ExtGState', extGState);
+    }
+
+    final vShift = numberToString(lineHeight);
+    for (final line in lines) {
+      buffer.add('0 -$vShift Td <${stringToUTF16HexString(line)}> Tj');
+    }
+    buffer.addAll(<String>['ET', 'Q']);
+    final appearance = buffer.join('\n');
+
+    final appearanceStreamDict = Dict(xref);
+    appearanceStreamDict.setIfName('Subtype', 'Form');
+    appearanceStreamDict.setIfName('Type', 'XObject');
+    appearanceStreamDict.set('BBox', <num>[0, 0, w, h]);
+    appearanceStreamDict.set('Length', appearance.length);
+    appearanceStreamDict.set('Resources', resources);
+
+    if (rotation != 0) {
+      final matrix = getRotationMatrix(rotation, w, h);
+      appearanceStreamDict.set('Matrix', matrix);
+    }
+
+    final ap = StringStream(appearance);
+    ap.dict = appearanceStreamDict;
+
+    return ap;
   }
 }

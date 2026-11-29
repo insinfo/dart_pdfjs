@@ -36,6 +36,9 @@ jobs:
       - name: Compile web viewer
         run: dart compile js example/main.dart -o /tmp/pdfjs-viewer.js
 
+      - name: Compile PDF worker
+        run: dart compile js example/pdf.worker.dart -o /tmp/pdfjs-worker.js
+
   vm-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -77,6 +80,9 @@ jobs:
       - name: Install dependencies
         run: dart pub get
 
+      - name: Compile test worker
+        run: dart compile js test/fixtures/pdf_worker.dart -o build/test_worker/pdf.worker.js
+
       - name: Run Chrome tests
         shell: pwsh
         run: >-
@@ -92,7 +98,15 @@ jobs:
           test/display/canvas_test.dart
           test/display/canvas_advanced_test.dart
           test/display/canvas_patterns_test.dart
+          test/display/canvas_render_test.dart
+          test/display/canvas_dependency_tracker_test.dart
           test/display/annotation_layer_test.dart
           test/display/api_browser_test.dart
+          test/display/pdf_worker_browser_test.dart
+          test/display/xfa_layer_test.dart
+          test/display/webgpu_test.dart
+          test/display/editor
+          test/core/postscript_wasm_compiler_browser_test.dart
+          test/core/jbig2_ccittfax_wasm_browser_test.dart
           test/viewer
           -p chrome

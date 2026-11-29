@@ -4,9 +4,9 @@
 
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/display/display_utils.dart';
-import 'package:pdfjs/src/display/text_layer.dart';
-import 'package:pdfjs/src/display/text_layer_images.dart';
+import 'package:dart_pdfjs/src/display/display_utils.dart';
+import 'package:dart_pdfjs/src/display/text_layer.dart';
+import 'package:dart_pdfjs/src/display/text_layer_images.dart';
 import 'package:web/web.dart' as web;
 
 import 'layer_page_adapter.dart';

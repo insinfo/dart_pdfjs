@@ -19,7 +19,10 @@ class Stream extends BaseStream {
         start = startPos ?? 0,
         end = 0 {
     pos = start;
-    end = (startPos != null && length != null) ? startPos + length : bytes.length;
+    // `start + length || this.bytes.length` in pdf.js: a missing or zero
+    // length means "up to the end of the buffer".
+    final sum = (startPos != null && length != null) ? startPos + length : 0;
+    end = sum != 0 ? sum : bytes.length;
   }
 
   @override

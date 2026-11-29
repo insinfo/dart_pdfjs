@@ -1,0 +1,22 @@
+# https://dart.dev/guides/libraries/private-files
+# Created by `dart pub`
+.dart_tool/
+
+codigo_mesclado.dart.txt
+
+.local-chrome/
+referencia/
+build/
+build_test/
+# Library package: dependency versions are resolved by consumers.
+pubspec.lock
+
+# Test assets are only needed to run the tests from the repository.
+test/assets/
+
+# Viewer resources (CMaps, standard fonts, ICC profiles, wasm), as in the
+# pdf.js build: only needed to run the example from the repository.
+example/cmaps/
+example/standard_fonts/
+example/iccs/
+example/wasm/

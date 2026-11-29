@@ -1,31 +1,64 @@
 // Copyright 2014 Mozilla Foundation
-// Licensed under the Apache License, Version 2.0.
+// Ported to Dart, 2026. Apache License 2.0.
 // Ported from pdf.js/web/annotation_layer_builder.js.
 
 import 'dart:async';
+import 'dart:typed_data';
 
-import 'package:pdfjs/pdfjs.dart';
-import 'package:pdfjs/src/display/annotation_layer.dart';
-import 'package:pdfjs/src/shared/util.dart' show AnnotationType, Util;
+import 'package:dart_pdfjs/pdfjs.dart';
+import 'package:dart_pdfjs/src/display/annotation_layer.dart';
+import 'package:dart_pdfjs/src/display/editor/editor_delegates.dart'
+    show EditorEventBus, EditorStructTreeLayer;
+import 'package:dart_pdfjs/src/display/editor/tools.dart'
+    show AnnotationEditorUIManager;
 import 'package:web/web.dart' as web;
 
+import 'base_download_manager.dart';
 import 'layer_page_adapter.dart';
 import 'pdf_link_service.dart';
 import 'struct_tree_layer_builder.dart';
+import 'text_accessibility.dart';
 import 'ui_utils.dart';
 
 typedef LayerAppended = void Function(web.HTMLDivElement element);
 
 final class _LinkAdapter implements AnnotationLinkService {
-  _LinkAdapter(this.service);
+  _LinkAdapter(this.service) : eventBus = service.eventBus;
   final PDFLinkService service;
+
+  @override
+  final EditorEventBus eventBus;
+
+  @override
+  void addLinkAttributes(
+    web.HTMLAnchorElement link,
+    String url, {
+    bool newWindow = false,
+  }) =>
+      service.addLinkAttributes(
+        HtmlAnchorElementAdapter(link),
+        url,
+        newWindow: newWindow,
+      );
+
+  @override
+  String getDestinationHash(Object? destination) =>
+      service.getDestinationHash(destination);
+
+  @override
+  String getAnchorUrl(String anchor) => service.getAnchorUrl(anchor);
+
+  @override
+  void goToDestination(Object destination) {
+    unawaited(service.goToDestination(destination));
+  }
 
   @override
   void executeNamedAction(String action) => service.executeNamedAction(action);
 
   @override
-  void navigateTo(dynamic destination) {
-    unawaited(service.goToDestination(destination));
+  void executeSetOCGState(Map<String, dynamic> action) {
+    unawaited(service.executeSetOCGState(action));
   }
 }
 
@@ -41,6 +74,11 @@ final class AnnotationLayerBuilder {
     this.enableScripting = false,
     Future<bool>? hasJSActions,
     Future<Map<String, List<Map<String, dynamic>>>?>? fieldObjects,
+    this.downloadManager,
+    this.annotationCanvasMap,
+    this.accessibilityManager,
+    this.annotationEditorUIManager,
+    this.commentManager,
     this.onAppend,
   })  : hasJSActions = hasJSActions ?? Future<bool>.value(false),
         fieldObjects = fieldObjects ??
@@ -56,6 +94,18 @@ final class AnnotationLayerBuilder {
   final Future<bool> hasJSActions;
   final Future<Map<String, List<Map<String, dynamic>>>?> fieldObjects;
   final LayerAppended? onAppend;
+
+  /// Opens or downloads file attachments.
+  final BaseDownloadManager? downloadManager;
+
+  /// Canvases rendered for annotations (shared with the page rendering).
+  final Map<String, web.HTMLCanvasElement>? annotationCanvasMap;
+  final TextAccessibilityManager? accessibilityManager;
+
+  final AnnotationEditorUIManager? annotationEditorUIManager;
+
+  /// The annotation-layer side of the `CommentManager`.
+  final AnnotationCommentManager? commentManager;
 
   AnnotationLayer? annotationLayer;
   web.HTMLDivElement? div;
@@ -86,14 +136,27 @@ final class AnnotationLayerBuilder {
     ]);
     if (_cancelled) return;
     final annotations = results[0]! as List<Map<String, dynamic>>;
+    final hasJSActionsValue = results[1] == true;
+    final fieldObjectsValue =
+        results[2] as Map<String, List<Map<String, dynamic>>>?;
 
     final container = web.document.createElement('div') as web.HTMLDivElement;
     container.className = 'annotationLayer';
     div = container;
     onAppend?.call(container);
+    final page = pdfPage;
     annotationLayer = AnnotationLayer(
       div: container,
       viewport: viewport.clone(dontFlip: true),
+      page: page is PDFPageLayerAdapter ? page.page : null,
+      accessibilityManager: accessibilityManager == null
+          ? null
+          : _AccessibilityAdapter(accessibilityManager!),
+      annotationCanvasMap: annotationCanvasMap,
+      annotationEditorUIManager: annotationEditorUIManager,
+      commentManager: commentManager,
+      structTreeLayer:
+          structTreeLayer == null ? null : _StructTreeAdapter(structTreeLayer),
       annotationStorage: annotationStorage,
       linkService: _LinkAdapter(linkService),
     );
@@ -105,8 +168,14 @@ final class AnnotationLayerBuilder {
     }
     await annotationLayer!.render(AnnotationLayerParameters(
       annotations: annotations,
+      downloadManager:
+          downloadManager == null ? null : _DownloadAdapter(downloadManager!),
       imageResourcesPath: imageResourcesPath,
       renderForms: renderForms,
+      enableComment: enableComment,
+      enableScripting: enableScripting,
+      hasJSActions: hasJSActionsValue,
+      fieldObjects: fieldObjectsValue,
     ));
     if (_cancelled) return;
     _annotations = annotations;
@@ -141,12 +210,7 @@ final class AnnotationLayerBuilder {
   }
 
   bool hasEditableAnnotations() =>
-      annotationLayer?.elements.any((element) {
-        final type = element.data['annotationType'];
-        return type == AnnotationType.widget &&
-            element.data['readOnly'] != true;
-      }) ??
-      false;
+      annotationLayer?.hasEditableAnnotations() ?? false;
 
   Future<void> injectLinkAnnotations(
     List<Map<String, dynamic>> inferredLinks,
@@ -164,23 +228,8 @@ final class AnnotationLayerBuilder {
         : _checkInferredLinks(inferredLinks, annotations);
     if (links.isEmpty || annotationLayer == null) return;
 
-    // AnnotationLayer does not yet expose upstream addLinkAnnotations. Render
-    // only the accepted links and preserve all previously rendered children.
-    final scratch = web.document.createElement('div') as web.HTMLDivElement;
-    final added = AnnotationLayer(
-      div: scratch,
-      viewport: annotationLayer!.viewport,
-      annotationStorage: annotationStorage,
-      linkService: _LinkAdapter(linkService),
-    );
-    await added.render(AnnotationLayerParameters(
-      annotations: links,
-      imageResourcesPath: imageResourcesPath,
-      renderForms: renderForms,
-    ));
-    while (scratch.firstChild != null) {
-      div!.append(scratch.firstChild!);
-    }
+    await annotationLayer!.addLinkAnnotations(links);
+    // Don't show the annotation layer if it was explicitly hidden previously.
     if (!_externalHide) div!.removeAttribute('hidden');
   }
 
@@ -264,4 +313,40 @@ final class AnnotationLayerBuilder {
         0,
         (sum, rect) => sum + ((rect[2] - rect[0]) * (rect[3] - rect[1])).abs(),
       );
+}
+
+final class _DownloadAdapter implements AnnotationDownloadManager {
+  const _DownloadAdapter(this.manager);
+  final BaseDownloadManager manager;
+
+  @override
+  void openOrDownloadData(Uint8List data, String filename, [String? dest]) {
+    manager.openOrDownloadData(data, filename, dest);
+  }
+}
+
+final class _AccessibilityAdapter implements AnnotationAccessibilityManager {
+  const _AccessibilityAdapter(this.manager);
+  final TextAccessibilityManager manager;
+
+  @override
+  void addPointerInTextLayer(
+    web.HTMLElement element, {
+    required bool isRemovable,
+  }) {
+    manager.addPointerInTextLayer(element, isRemovable: isRemovable);
+  }
+
+  @override
+  void removePointerInTextLayer(web.HTMLElement element) =>
+      manager.removePointerInTextLayer(element);
+}
+
+final class _StructTreeAdapter implements EditorStructTreeLayer {
+  const _StructTreeAdapter(this.builder);
+  final StructTreeLayerBuilder builder;
+
+  @override
+  Future<Map<String, String>?> getAriaAttributes(String annotationId) =>
+      builder.getAriaAttributes(annotationId);
 }

@@ -1,6 +1,7 @@
 // Copyright 2021 Mozilla Foundation
-//
-// Licensed under the Apache License, Version 2.0.
+// Ported to Dart, 2026. Apache License 2.0.
+
+import 'xfa_object.dart';
 
 typedef XFARatio = ({double num, double den});
 typedef XFARelevant = ({bool excluded, String viewname});
@@ -23,6 +24,19 @@ String stripQuotes(String str) {
 int getInteger({
   required String? data,
   required int defaultValue,
+  required bool Function(int value) validate,
+}) {
+  if (data == null || data.isEmpty) return defaultValue;
+  final match = _integerPrefix.firstMatch(data.trim());
+  final value = match == null ? null : int.tryParse(match.group(0)!);
+  return value != null && validate(value) ? value : defaultValue;
+}
+
+/// Upstream `getInteger` called with a non integer default value (`""`,
+/// `null`, a keyword, ...).
+Object? getIntegerOr({
+  required String? data,
+  required Object? defaultValue,
   required bool Function(int value) validate,
 }) {
   if (data == null || data.isEmpty) return defaultValue;
@@ -123,9 +137,12 @@ class HTMLResult {
   const HTMLResult(this.success, this.html, this.bbox, this.breakNode);
 
   final bool success;
-  final dynamic html;
-  final dynamic bbox;
-  final dynamic breakNode;
+
+  /// Usually a [XFAHtml] node but, as upstream, some elements return a
+  /// string (text values) or a list of strings (`items`).
+  final Object? html;
+  final List<double>? bbox;
+  final XFAObject? breakNode;
 
   static const HTMLResult failure = HTMLResult(false, null, null, null);
   static const HTMLResult empty = HTMLResult(true, null, null, null);
@@ -136,9 +153,11 @@ class HTMLResult {
 
   bool isBreak() => breakNode != null;
 
-  static HTMLResult fromBreakNode(dynamic node) =>
+  /// Upstream `HTMLResult.breakNode(node)`.
+  static HTMLResult fromBreakNode(XFAObject node) =>
       HTMLResult(false, null, null, node);
 
-  static HTMLResult withSuccess(dynamic html, [dynamic bbox]) =>
+  /// Upstream `HTMLResult.success(html, bbox = null)`.
+  static HTMLResult withSuccess(Object? html, [List<double>? bbox]) =>
       HTMLResult(true, html, bbox, null);
 }

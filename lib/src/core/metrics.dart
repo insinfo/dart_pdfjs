@@ -4,6 +4,12 @@
 // Preserve formatting
 // dart format width=5000
 
+// The Metrics object contains glyph widths (in glyph space units).
+// As per PDF spec, for most fonts (Type 3 being an exception) a glyph
+// space unit corresponds to 1/1000th of text space unit.
+//
+// Each entry is either an `int` (monospaced fonts, e.g. Courier, where every
+// glyph has the same width) or a `Map<String, int>` from glyph name to width.
 const Map<String, dynamic> _metrics = {
   'Courier': 600,
   'Courier-Bold': 600,
@@ -2943,4 +2949,41 @@ const Map<String, dynamic> _metrics = {
   },
 };
 
+/// Returns the glyph widths of the standard 14 fonts, see [_metrics].
 Map<String, dynamic> getMetrics() => _metrics;
+
+/// Basic vertical metrics of a standard font (in glyph space units).
+class FontBasicMetrics {
+  const FontBasicMetrics({
+    required this.ascent,
+    required this.descent,
+    required this.capHeight,
+    required this.xHeight,
+  });
+
+  final double ascent;
+  final double descent;
+  final double capHeight;
+  final double xHeight;
+}
+
+const Map<String, FontBasicMetrics> _fontBasicMetrics = {
+  'Courier': FontBasicMetrics(ascent: 629, descent: -157, capHeight: 562, xHeight: -426),
+  'Courier-Bold': FontBasicMetrics(ascent: 629, descent: -157, capHeight: 562, xHeight: 439),
+  'Courier-Oblique': FontBasicMetrics(ascent: 629, descent: -157, capHeight: 562, xHeight: 426),
+  'Courier-BoldOblique': FontBasicMetrics(ascent: 629, descent: -157, capHeight: 562, xHeight: 426),
+  'Helvetica': FontBasicMetrics(ascent: 718, descent: -207, capHeight: 718, xHeight: 523),
+  'Helvetica-Bold': FontBasicMetrics(ascent: 718, descent: -207, capHeight: 718, xHeight: 532),
+  'Helvetica-Oblique': FontBasicMetrics(ascent: 718, descent: -207, capHeight: 718, xHeight: 523),
+  'Helvetica-BoldOblique': FontBasicMetrics(ascent: 718, descent: -207, capHeight: 718, xHeight: 532),
+  'Times-Roman': FontBasicMetrics(ascent: 683, descent: -217, capHeight: 662, xHeight: 450),
+  'Times-Bold': FontBasicMetrics(ascent: 683, descent: -217, capHeight: 676, xHeight: 461),
+  'Times-Italic': FontBasicMetrics(ascent: 683, descent: -217, capHeight: 653, xHeight: 441),
+  'Times-BoldItalic': FontBasicMetrics(ascent: 683, descent: -217, capHeight: 669, xHeight: 462),
+  'Symbol': FontBasicMetrics(ascent: double.nan, descent: double.nan, capHeight: double.nan, xHeight: double.nan),
+  'ZapfDingbats': FontBasicMetrics(ascent: double.nan, descent: double.nan, capHeight: double.nan, xHeight: double.nan),
+};
+
+/// Returns the basic (ascent/descent/capHeight/xHeight) metrics of the
+/// standard 14 fonts.
+Map<String, FontBasicMetrics> getFontBasicMetrics() => _fontBasicMetrics;

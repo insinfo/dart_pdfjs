@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/metadata_parser.dart';
+import 'package:dart_pdfjs/src/core/metadata_parser.dart';
 
 void main() {
   group('MetadataParser', () {

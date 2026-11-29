@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import '../shared/util.dart';
 import 'base_stream.dart';
+import 'colorspace.dart';
+import 'colorspace_utils.dart';
 import 'core_utils.dart';
 import 'parser.dart';
 import 'primitives.dart';
@@ -19,29 +21,106 @@ class OpSpec {
   final int id;
   final int numArgs;
   final bool variableArgs;
+
+  /// Property access as on the upstream `{ id, numArgs, variableArgs }`
+  /// objects; used by `Parser.findDefaultInlineStreamEnd`, which looks up
+  /// the lexer's known commands by key.
+  Object? operator [](String key) => switch (key) {
+        'id' => id,
+        'numArgs' => numArgs,
+        'variableArgs' => variableArgs,
+        _ => null,
+      };
 }
 
-class EvalState {
-  Float32List ctm = Float32List.fromList(IDENTITY_MATRIX.map((n) => n.toDouble()).toList());
+/// The part of the graphics state tracked by [StateManager] and the
+/// [EvaluatorPreprocessor] (`q`, `Q` and `cm`).
+///
+/// Both the operator-list [EvalState] and the text-extraction `TextState`
+/// (see `evaluator.dart`) implement this interface, mirroring the duck typing
+/// used by the upstream `StateManager`.
+abstract class EvaluatorState {
+  Float32List get ctm;
+  set ctm(Float32List value);
 
-  EvalState clone() {
-    final cloned = EvalState();
-    cloned.ctm = Float32List.fromList(ctm);
+  EvaluatorState clone();
+}
+
+class EvalState implements EvaluatorState {
+  @override
+  Float32List ctm =
+      Float32List.fromList(IDENTITY_MATRIX.map((n) => n.toDouble()).toList());
+
+  /// The current font: a `Font`, an `ErrorFont`, or `null` before `Tf`.
+  Object? font;
+
+  int textRenderingMode = TextRenderingMode.fill;
+
+  ColorSpace _fillColorSpace = ColorSpaceUtils.gray;
+
+  ColorSpace _strokeColorSpace = ColorSpaceUtils.gray;
+
+  ColorSpace? patternFillColorSpace;
+
+  ColorSpace? patternStrokeColorSpace;
+
+  // Path stuff.
+  double currentPointX = 0;
+
+  double currentPointY = 0;
+
+  Float32List pathMinMax = Float32List.fromList(f32BboxInit);
+
+  List<double> pathBuffer = <double>[];
+
+  ColorSpace get fillColorSpace => _fillColorSpace;
+
+  set fillColorSpace(ColorSpace colorSpace) {
+    _fillColorSpace = patternFillColorSpace = colorSpace;
+  }
+
+  ColorSpace get strokeColorSpace => _strokeColorSpace;
+
+  set strokeColorSpace(ColorSpace colorSpace) {
+    _strokeColorSpace = patternStrokeColorSpace = colorSpace;
+  }
+
+  /// Shallow copy, equivalent to the upstream `Object.create(this)`: the path
+  /// buffer is shared with the parent state unless [newPath] is set.
+  @override
+  EvalState clone({bool newPath = false}) {
+    final cloned = EvalState()
+      ..ctm = ctm
+      ..font = font
+      ..textRenderingMode = textRenderingMode
+      .._fillColorSpace = _fillColorSpace
+      .._strokeColorSpace = _strokeColorSpace
+      ..patternFillColorSpace = patternFillColorSpace
+      ..patternStrokeColorSpace = patternStrokeColorSpace
+      ..currentPointX = currentPointX
+      ..currentPointY = currentPointY
+      ..pathMinMax = pathMinMax
+      ..pathBuffer = pathBuffer;
+    if (newPath) {
+      cloned.pathBuffer = <double>[];
+      cloned.pathMinMax = Float32List.fromList(f32BboxInit);
+    }
     return cloned;
   }
 }
 
-class StateManager {
-  StateManager([EvalState? initialState])
-      : state = initialState ?? EvalState(),
-        stateStack = <EvalState>[];
+class StateManager<S extends EvaluatorState> {
+  StateManager([S? initialState])
+      : state = initialState ?? EvalState() as S,
+        stateStack = <S>[];
 
-  EvalState state;
-  final List<EvalState> stateStack;
+  S state;
+  final List<S> stateStack;
 
   void save() {
+    final old = state;
     stateStack.add(state);
-    state = state.clone();
+    state = old.clone() as S;
   }
 
   void restore() {
@@ -51,8 +130,9 @@ class StateManager {
   }
 
   void transform(List<dynamic> args) {
-    final m = args.map((x) => (x as num).toDouble()).toList();
-    state.ctm = Float32List.fromList(PdfJsUtil.transform(state.ctm, m));
+    final m = args.map((x) => x is num ? x.toDouble() : double.nan).toList();
+    state.ctm = Float32List.fromList(
+        Util.transform(state.ctm, m).map((v) => v.toDouble()).toList());
   }
 }
 
@@ -70,10 +150,10 @@ class EvaluatorPreprocessor {
     dynamic xref,
     StateManager? stateManager,
   ])  : parser = Parser(
-          lexer: Lexer(stream, EvaluatorPreprocessor.opMap),
+          lexer: Lexer(stream, EvaluatorPreprocessor._lexerCommands),
           xref: xref,
         ),
-        stateManager = stateManager ?? StateManager();
+        stateManager = stateManager ?? StateManager<EvaluatorState>();
 
   static const int maxInvalidPathOps = 10;
 
@@ -84,7 +164,8 @@ class EvaluatorPreprocessor {
     'j': const OpSpec(id: OPS.setLineJoin, numArgs: 1, variableArgs: false),
     'M': const OpSpec(id: OPS.setMiterLimit, numArgs: 1, variableArgs: false),
     'd': const OpSpec(id: OPS.setDash, numArgs: 2, variableArgs: false),
-    'ri': const OpSpec(id: OPS.setRenderingIntent, numArgs: 1, variableArgs: false),
+    'ri': const OpSpec(
+        id: OPS.setRenderingIntent, numArgs: 1, variableArgs: false),
     'i': const OpSpec(id: OPS.setFlatness, numArgs: 1, variableArgs: false),
     'gs': const OpSpec(id: OPS.setGState, numArgs: 1, variableArgs: false),
     'q': const OpSpec(id: OPS.save, numArgs: 0, variableArgs: false),
@@ -107,7 +188,8 @@ class EvaluatorPreprocessor {
     'B': const OpSpec(id: OPS.fillStroke, numArgs: 0, variableArgs: false),
     'B*': const OpSpec(id: OPS.eoFillStroke, numArgs: 0, variableArgs: false),
     'b': const OpSpec(id: OPS.closeFillStroke, numArgs: 0, variableArgs: false),
-    'b*': const OpSpec(id: OPS.closeEOFillStroke, numArgs: 0, variableArgs: false),
+    'b*': const OpSpec(
+        id: OPS.closeEOFillStroke, numArgs: 0, variableArgs: false),
     'n': const OpSpec(id: OPS.endPath, numArgs: 0, variableArgs: false),
 
     // Clipping
@@ -122,40 +204,53 @@ class EvaluatorPreprocessor {
     'Tz': const OpSpec(id: OPS.setHScale, numArgs: 1, variableArgs: false),
     'TL': const OpSpec(id: OPS.setLeading, numArgs: 1, variableArgs: false),
     'Tf': const OpSpec(id: OPS.setFont, numArgs: 2, variableArgs: false),
-    'Tr': const OpSpec(id: OPS.setTextRenderingMode, numArgs: 1, variableArgs: false),
+    'Tr': const OpSpec(
+        id: OPS.setTextRenderingMode, numArgs: 1, variableArgs: false),
     'Ts': const OpSpec(id: OPS.setTextRise, numArgs: 1, variableArgs: false),
     'Td': const OpSpec(id: OPS.moveText, numArgs: 2, variableArgs: false),
-    'TD': const OpSpec(id: OPS.setLeadingMoveText, numArgs: 2, variableArgs: false),
+    'TD': const OpSpec(
+        id: OPS.setLeadingMoveText, numArgs: 2, variableArgs: false),
     'Tm': const OpSpec(id: OPS.setTextMatrix, numArgs: 6, variableArgs: false),
     'T*': const OpSpec(id: OPS.nextLine, numArgs: 0, variableArgs: false),
     'Tj': const OpSpec(id: OPS.showText, numArgs: 1, variableArgs: false),
     'TJ': const OpSpec(id: OPS.showSpacedText, numArgs: 1, variableArgs: false),
-    "'": const OpSpec(id: OPS.nextLineShowText, numArgs: 1, variableArgs: false),
-    '"': const OpSpec(id: OPS.nextLineSetSpacingShowText, numArgs: 3, variableArgs: false),
+    "'":
+        const OpSpec(id: OPS.nextLineShowText, numArgs: 1, variableArgs: false),
+    '"': const OpSpec(
+        id: OPS.nextLineSetSpacingShowText, numArgs: 3, variableArgs: false),
 
     // Type3 fonts
     'd0': const OpSpec(id: OPS.setCharWidth, numArgs: 2, variableArgs: false),
-    'd1': const OpSpec(id: OPS.setCharWidthAndBounds, numArgs: 6, variableArgs: false),
+    'd1': const OpSpec(
+        id: OPS.setCharWidthAndBounds, numArgs: 6, variableArgs: false),
 
     // Color
-    'CS': const OpSpec(id: OPS.setStrokeColorSpace, numArgs: 1, variableArgs: false),
-    'cs': const OpSpec(id: OPS.setFillColorSpace, numArgs: 1, variableArgs: false),
+    'CS': const OpSpec(
+        id: OPS.setStrokeColorSpace, numArgs: 1, variableArgs: false),
+    'cs': const OpSpec(
+        id: OPS.setFillColorSpace, numArgs: 1, variableArgs: false),
     'SC': const OpSpec(id: OPS.setStrokeColor, numArgs: 4, variableArgs: true),
-    'SCN': const OpSpec(id: OPS.setStrokeColorN, numArgs: 33, variableArgs: true),
+    'SCN':
+        const OpSpec(id: OPS.setStrokeColorN, numArgs: 33, variableArgs: true),
     'sc': const OpSpec(id: OPS.setFillColor, numArgs: 4, variableArgs: true),
     'scn': const OpSpec(id: OPS.setFillColorN, numArgs: 33, variableArgs: true),
     'G': const OpSpec(id: OPS.setStrokeGray, numArgs: 1, variableArgs: false),
     'g': const OpSpec(id: OPS.setFillGray, numArgs: 1, variableArgs: false),
-    'RG': const OpSpec(id: OPS.setStrokeRGBColor, numArgs: 3, variableArgs: false),
-    'rg': const OpSpec(id: OPS.setFillRGBColor, numArgs: 3, variableArgs: false),
-    'K': const OpSpec(id: OPS.setStrokeCMYKColor, numArgs: 4, variableArgs: false),
-    'k': const OpSpec(id: OPS.setFillCMYKColor, numArgs: 4, variableArgs: false),
+    'RG': const OpSpec(
+        id: OPS.setStrokeRGBColor, numArgs: 3, variableArgs: false),
+    'rg':
+        const OpSpec(id: OPS.setFillRGBColor, numArgs: 3, variableArgs: false),
+    'K': const OpSpec(
+        id: OPS.setStrokeCMYKColor, numArgs: 4, variableArgs: false),
+    'k':
+        const OpSpec(id: OPS.setFillCMYKColor, numArgs: 4, variableArgs: false),
 
     // Shading
     'sh': const OpSpec(id: OPS.shadingFill, numArgs: 1, variableArgs: false),
 
     // Images
-    'BI': const OpSpec(id: OPS.beginInlineImage, numArgs: 0, variableArgs: false),
+    'BI':
+        const OpSpec(id: OPS.beginInlineImage, numArgs: 0, variableArgs: false),
     'ID': const OpSpec(id: OPS.beginImageData, numArgs: 0, variableArgs: false),
     'EI': const OpSpec(id: OPS.endInlineImage, numArgs: 1, variableArgs: false),
 
@@ -163,17 +258,42 @@ class EvaluatorPreprocessor {
     'Do': const OpSpec(id: OPS.paintXObject, numArgs: 1, variableArgs: false),
     'MP': const OpSpec(id: OPS.markPoint, numArgs: 1, variableArgs: false),
     'DP': const OpSpec(id: OPS.markPointProps, numArgs: 2, variableArgs: false),
-    'BMC': const OpSpec(id: OPS.beginMarkedContent, numArgs: 1, variableArgs: false),
-    'BDC': const OpSpec(id: OPS.beginMarkedContentProps, numArgs: 2, variableArgs: false),
-    'EMC': const OpSpec(id: OPS.endMarkedContent, numArgs: 0, variableArgs: false),
+    'BMC': const OpSpec(
+        id: OPS.beginMarkedContent, numArgs: 1, variableArgs: false),
+    'BDC': const OpSpec(
+        id: OPS.beginMarkedContentProps, numArgs: 2, variableArgs: false),
+    'EMC':
+        const OpSpec(id: OPS.endMarkedContent, numArgs: 0, variableArgs: false),
 
     // Compatibility
     'BX': const OpSpec(id: OPS.beginCompat, numArgs: 0, variableArgs: false),
     'EX': const OpSpec(id: OPS.endCompat, numArgs: 0, variableArgs: false),
   };
 
+  // (reserved partial commands for the lexer)
+  //
+  // The lexer keeps reading a command while the accumulated prefix is a known
+  // command; these entries allow e.g. `BMC`, `BDC`, `true`, `false` and `null`
+  // to be read as a whole even though their prefixes are not operators.
+  static const OpSpec _reservedPartialCommand =
+      OpSpec(id: -1, numArgs: 0, variableArgs: false);
+
+  static final Map<String, OpSpec> _lexerCommands = <String, OpSpec>{
+    ...opMap,
+    'BM': _reservedPartialCommand,
+    'BD': _reservedPartialCommand,
+    'true': _reservedPartialCommand,
+    'fa': _reservedPartialCommand,
+    'fal': _reservedPartialCommand,
+    'fals': _reservedPartialCommand,
+    'false': _reservedPartialCommand,
+    'nu': _reservedPartialCommand,
+    'nul': _reservedPartialCommand,
+    'null': _reservedPartialCommand,
+  };
+
   final Parser parser;
-  final StateManager stateManager;
+  final StateManager<EvaluatorState> stateManager;
   final List<dynamic> nonProcessedArgs = <dynamic>[];
   bool _isPathOp = false;
   int _numInvalidPathOPS = 0;
@@ -187,7 +307,7 @@ class EvaluatorPreprocessor {
       if (obj is Cmd) {
         final cmd = obj.cmd;
         final opSpec = opMap[cmd];
-        if (opSpec == null) {
+        if (opSpec == null || opSpec.id < 0) {
           warn('Unknown command "$cmd".');
           continue;
         }
@@ -214,7 +334,8 @@ class EvaluatorPreprocessor {
           }
 
           if (argsLength < numArgs) {
-            final partialMsg = 'command $cmd: expected $numArgs args, but received $argsLength args.';
+            final partialMsg =
+                'command $cmd: expected $numArgs args, but received $argsLength args.';
             if (_isPathOp && ++_numInvalidPathOPS > maxInvalidPathOps) {
               throw FormatError('Invalid $partialMsg');
             }
@@ -222,8 +343,14 @@ class EvaluatorPreprocessor {
             args.clear();
             continue;
           }
+        } else if (argsLength > numArgs) {
+          info(
+            'Command $cmd: expected [0, $numArgs] args, '
+            'but received $argsLength args.',
+          );
         }
 
+        // TODO figure out how to type-check vararg functions
         preprocessCommand(fn, args);
         operation.fn = fn;
         operation.args = args;

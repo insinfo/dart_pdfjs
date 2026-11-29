@@ -4,9 +4,9 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/display/fetch_stream.dart';
-import 'package:pdfjs/src/display/network.dart';
-import 'package:pdfjs/src/display/network_stream.dart';
+import 'package:dart_pdfjs/src/display/fetch_stream.dart';
+import 'package:dart_pdfjs/src/display/network.dart';
+import 'package:dart_pdfjs/src/display/network_stream.dart';
 import 'package:test/test.dart';
 
 Uint8List _bytesOf(Map<String, dynamic> result) {

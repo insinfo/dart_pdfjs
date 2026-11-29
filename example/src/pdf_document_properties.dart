@@ -4,7 +4,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/display/display_utils.dart' show PDFDateString;
+import 'package:dart_pdfjs/src/display/display_utils.dart' show PDFDateString;
 import 'package:web/web.dart' as web;
 
 import 'event_utils.dart';

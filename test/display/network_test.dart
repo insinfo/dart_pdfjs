@@ -3,7 +3,7 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/display/network.dart';
+import 'package:dart_pdfjs/src/display/network.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -2,13 +2,15 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/encodings.dart';
-import 'package:pdfjs/src/core/fonts.dart';
-import 'package:pdfjs/src/core/glyphlist.dart';
-import 'package:pdfjs/src/core/opentype_file_builder.dart';
-import 'package:pdfjs/src/core/stream.dart';
-import 'package:pdfjs/src/core/to_unicode_map.dart';
-import 'package:pdfjs/src/core/cmap.dart';
+import 'package:dart_pdfjs/src/core/encodings.dart';
+import 'package:dart_pdfjs/src/core/fonts.dart';
+import 'package:dart_pdfjs/src/core/glyphlist.dart';
+import 'package:dart_pdfjs/src/core/opentype_file_builder.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/to_unicode_map.dart';
+import 'package:dart_pdfjs/src/core/cmap.dart';
+
+import 'font_test_helpers.dart';
 
 void main() {
   group('fonts binary helpers', () {
@@ -404,17 +406,22 @@ void main() {
 
       expect(font.toFontChar[65], 'CustomGlyph');
       expect(glyph.operatorListId, 'CustomGlyph');
-      expect(glyph.fontChar, 'CustomGlyph');
+      // The glyph name isn't a char code, hence PDF.js leaves `fontChar` empty.
+      expect(glyph.fontChar, '');
+      expect(glyph.isInFont, isTrue);
     });
 
     test('repairs minimal TrueType files through the Font constructor', () {
-      final builder = OpenTypeFileBuilder('true')
-        ..addTable('head', Uint8List(20))
-        ..addTable('loca', Uint8List.fromList([0, 0]))
-        ..addTable('maxp', Uint8List.fromList([0, 1, 0, 0, 0, 1]))
-        ..addTable('name', createNameTable('Tiny TrueType'));
+      final fontFile = buildTrueTypeFont(
+        glyphs: const [
+          SyntheticGlyph([(0, 0), (500, 0), (500, 700), (0, 700)]),
+          SyntheticGlyph([(0, 0), (300, 700), (600, 0)]),
+        ],
+        cmap: {0x41: 1},
+        advanceWidths: [500, 600],
+      );
 
-      final font = Font('TinyTrueType', Stream(builder.toArray()), {
+      final font = Font('TinyTrueType', Stream(fontFile), {
         'loadedName': 'tiny',
         'flags': 0,
         'type': 'TrueType',
@@ -435,6 +442,30 @@ void main() {
       expect(font.data, isA<Uint8List>());
       expect(isTrueTypeFile(Stream(font.data as Uint8List)), isTrue);
       expect(font.charsToGlyphs('A').single.width, 600);
+    });
+
+    test('falls back to the system font for an incomplete TrueType file', () {
+      // There's no "hhea" table, which cannot be recovered.
+      final builder = OpenTypeFileBuilder('true')
+        ..addTable('head', Uint8List(54))
+        ..addTable('loca', Uint8List.fromList([0, 0]))
+        ..addTable('maxp', Uint8List.fromList([0, 0, 0x50, 0, 0, 1]))
+        ..addTable('name', createNameTable('Tiny TrueType'));
+
+      final font = Font('TinyTrueType', Stream(builder.toArray()), {
+        'loadedName': 'tiny',
+        'flags': 0,
+        'type': 'TrueType',
+        'differences': <int, String>{},
+        'widths': {65: 600},
+        'defaultWidth': 500,
+        'defaultEncoding': standardEncoding,
+        'toUnicode': ToUnicodeMap({65: 'A'}),
+      });
+
+      expect(font.missingFile, isTrue);
+      expect(font.data, isNull);
+      expect(font.charsToGlyphs('A').single.fontChar, 'A');
     });
   });
 }

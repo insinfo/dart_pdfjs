@@ -29,7 +29,9 @@ Exception wrapReason(dynamic ex) {
     return ex;
   }
 
-  if (!(ex is Exception || ex is Error)) {
+  // Serialized reasons (see `_serializeReason`) arrive as maps once they have
+  // crossed a worker boundary.
+  if (!(ex is Exception || ex is Error || ex is Map)) {
     return UnknownErrorException(ex.toString(), ex.toString());
   }
 
@@ -137,7 +139,7 @@ class MessageHandler {
             'targetName': targetName,
             'callback': CallbackKind.error,
             'callbackId': data['callbackId'],
-            'reason': wrapReason(reason).toString(),
+            'reason': _serializeReason(wrapReason(reason)),
           });
         }
       });

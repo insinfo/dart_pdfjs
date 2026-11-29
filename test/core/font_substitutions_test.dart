@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/font_substitutions.dart';
+import 'package:dart_pdfjs/src/core/font_substitutions.dart';
 
 class _IdFactory implements FontSubstitutionIdFactory {
   _IdFactory(this.docId);

@@ -1,7 +1,7 @@
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/core_utils.dart';
-import 'package:pdfjs/src/core/xml_parser.dart';
+import 'package:dart_pdfjs/src/core/core_utils.dart';
+import 'package:dart_pdfjs/src/core/xml_parser.dart';
 
 void main() {
   group('SimpleXMLParser', () {

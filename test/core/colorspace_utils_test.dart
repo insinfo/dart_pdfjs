@@ -2,9 +2,9 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/colorspace.dart';
-import 'package:pdfjs/src/core/colorspace_utils.dart';
-import 'package:pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/colorspace.dart';
+import 'package:dart_pdfjs/src/core/colorspace_utils.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
 
 class _XRef {
   final Map<Ref, dynamic> objects = <Ref, dynamic>{};

@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 
-import 'package:pdfjs/pdfjs.dart';
+import 'package:dart_pdfjs/pdfjs.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

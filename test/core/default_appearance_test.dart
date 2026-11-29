@@ -1,4 +1,4 @@
-import 'package:pdfjs/src/core/default_appearance.dart';
+import 'package:dart_pdfjs/src/core/default_appearance.dart';
 import 'package:test/test.dart';
 
 void main() {

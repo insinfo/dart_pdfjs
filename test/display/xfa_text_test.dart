@@ -1,6 +1,6 @@
 // Copyright 2026. Apache License 2.0.
 
-import 'package:pdfjs/src/display/xfa_text.dart';
+import 'package:dart_pdfjs/src/display/xfa_text.dart';
 import 'package:test/test.dart';
 
 void main() {

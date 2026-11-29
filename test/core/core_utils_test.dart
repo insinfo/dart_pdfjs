@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/core_utils.dart';
+import 'package:dart_pdfjs/src/core/core_utils.dart';
 
 void main() {
   group('validateFontName', () {
@@ -24,6 +24,36 @@ void main() {
       expect(validateFontName('"Bad " Font"'), isFalse);
       expect(validateFontName("'Bad ' Font'"), isFalse);
       expect(validateFontName(r'"Good \" Font"'), isTrue);
+    });
+  });
+
+  group('validateCSSFont', () {
+    test('converts numeric weights like JavaScript', () {
+      final info = <String, dynamic>{
+        'fontFamily': 'Myriad Pro',
+        'fontWeight': 700.0,
+        'italicAngle': 12.0,
+      };
+      expect(validateCSSFont(info), isTrue);
+      expect(info['fontWeight'], '700');
+      expect(info['italicAngle'], '12');
+    });
+
+    test('falls back on invalid weights and angles', () {
+      final info = <String, dynamic>{
+        'fontFamily': 'Arial',
+        'fontWeight': 0,
+        'italicAngle': double.nan,
+      };
+      expect(validateCSSFont(info), isTrue);
+      expect(info['fontWeight'], '400');
+      expect(info['italicAngle'], '14');
+      info['italicAngle'] = '-12.5deg';
+      expect(validateCSSFont(info), isTrue);
+      expect(info['italicAngle'], '-12.5deg');
+      info['italicAngle'] = 120;
+      expect(validateCSSFont(info), isTrue);
+      expect(info['italicAngle'], '14');
     });
   });
 }

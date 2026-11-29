@@ -2,7 +2,7 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'dart:typed_data';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'charsets.dart';
 import 'encodings.dart';
 
@@ -508,7 +508,7 @@ class CFFDict {
     if (valList.isEmpty) return true;
     for (final val in valList) {
       if (val is double && val.isNaN) {
-        warn('Invalid CFFDict value: "\$value" for key "\$key".');
+        warn('Invalid CFFDict value: "$value" for key "$key".');
         return true;
       }
     }
@@ -522,7 +522,7 @@ class CFFDict {
 
   void setByName(String name, dynamic value) {
     if (!nameToKeyMap.containsKey(name)) {
-      throw FormatException('Invalid dictionary name "\$name"');
+      throw FormatException('Invalid dictionary name "$name"');
     }
     values[nameToKeyMap[name]!] = value;
   }
@@ -531,7 +531,7 @@ class CFFDict {
 
   dynamic getByName(String name) {
     if (!nameToKeyMap.containsKey(name)) {
-      throw FormatException('Invalid dictionary name "\$name"');
+      throw FormatException('Invalid dictionary name "$name"');
     }
     final key = nameToKeyMap[name]!;
     if (!values.containsKey(key)) return defaults[key];
@@ -848,7 +848,7 @@ class CFFOffsetTracker {
 
   void track(String key, int location) {
     if (offsets.containsKey(key))
-      throw FormatException("Already tracking location of \$key");
+      throw FormatException("Already tracking location of $key");
     offsets[key] = location;
   }
 
@@ -860,7 +860,7 @@ class CFFOffsetTracker {
 
   void setEntryLocation(String key, List<int> values, CompilerOutput output) {
     if (!offsets.containsKey(key))
-      throw FormatException("Not tracking location of \$key");
+      throw FormatException("Not tracking location of $key");
     final data = output.data;
     final dataOffset = offsets[key]!;
     const size = 5;
@@ -1148,7 +1148,9 @@ class CFFCompiler {
 
       for (int j = 0; j < types.length; j++) {
         final String type = types[j];
-        final dynamic value = values[j];
+        // `values[j]` is `undefined` in JavaScript when it's out of range,
+        // e.g. for the (null) "Private" placeholder of `Type1Font.wrap`.
+        final dynamic value = j < values.length ? values[j] : null;
         switch (type) {
           case "num":
           case "sid":

@@ -4,7 +4,7 @@
 import 'dart:js_interop';
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/shared/util.dart' show createValidAbsoluteUrl;
+import 'package:dart_pdfjs/src/shared/util.dart' show createValidAbsoluteUrl;
 import 'package:web/web.dart' as web;
 
 import 'base_download_manager.dart';

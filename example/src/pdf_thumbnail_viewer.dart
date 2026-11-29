@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math' as math;
 
-import 'package:pdfjs/pdfjs.dart' as pdfjs;
+import 'package:dart_pdfjs/pdfjs.dart' as pdfjs;
 import 'package:web/web.dart' as web;
 
 import 'base_pdf_page_view.dart' show PageColors;
@@ -59,7 +59,8 @@ final class PdfJsThumbnailDocument implements ThumbnailDocument {
   Future<ThumbnailPdfPage> getPage(int pageNumber) async =>
       PdfJsThumbnailPage(await document.getPage(pageNumber));
   @override
-  Future<Object?> getOptionalContentConfig() async => null;
+  Future<Object?> getOptionalContentConfig() =>
+      document.getOptionalContentConfig(intent: 'display');
 }
 
 final class ThumbnailManageMenuOptions {

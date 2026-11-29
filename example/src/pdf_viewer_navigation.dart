@@ -260,70 +260,89 @@ final class PDFViewerNavigation {
     return true;
   }
 
-  int _getPageAdvance(int currentPageNumber, {bool previous = false}) {
-    switch (_scrollMode) {
-      case ScrollMode.wrapped:
-        final pageLayout = LinkedHashMap<int, List<int>>();
-        for (final view in _visiblePagesProvider()) {
-          if (view.percent == 0 || view.widthPercent < 100) continue;
-          pageLayout.putIfAbsent(view.y, () => <int>[]).add(view.id);
-        }
-        for (final row in pageLayout.values) {
-          final currentIndex = row.indexOf(currentPageNumber);
-          if (currentIndex < 0) continue;
-          if (row.length == 1) break;
-
-          if (previous) {
-            for (var index = currentIndex - 1; index >= 0; index--) {
-              final currentId = row[index];
-              final expectedId = row[index + 1] - 1;
-              if (currentId < expectedId) {
-                return currentPageNumber - expectedId;
-              }
-            }
-          } else {
-            for (var index = currentIndex + 1; index < row.length; index++) {
-              final currentId = row[index];
-              final expectedId = row[index - 1] + 1;
-              if (currentId > expectedId) {
-                return expectedId - currentPageNumber;
-              }
-            }
-          }
-
-          if (previous) {
-            final firstId = row.first;
-            if (firstId < currentPageNumber) {
-              return currentPageNumber - firstId + 1;
-            }
-          } else {
-            final lastId = row.last;
-            if (lastId > currentPageNumber) {
-              return lastId - currentPageNumber + 1;
-            }
-          }
-          break;
-        }
-      case ScrollMode.horizontal:
-        break;
-      case ScrollMode.page:
-      case ScrollMode.vertical:
-        if (_spreadMode == SpreadMode.none) break;
-        final parity = _spreadMode - 1;
-        if (previous && currentPageNumber % 2 != parity) break;
-        if (!previous && currentPageNumber % 2 == parity) break;
-
-        final expectedId =
-            previous ? currentPageNumber - 1 : currentPageNumber + 1;
-        for (final view in _visiblePagesProvider()) {
-          if (view.id != expectedId) continue;
-          if (view.percent > 0 && view.widthPercent == 100) return 2;
-          break;
-        }
-    }
-    return 1;
-  }
+  int _getPageAdvance(int currentPageNumber, {bool previous = false}) =>
+      computePageAdvance(
+        scrollMode: _scrollMode,
+        spreadMode: _spreadMode,
+        currentPageNumber: currentPageNumber,
+        visiblePages: _visiblePagesProvider,
+        previous: previous,
+      );
 
   static List<NavigationVisiblePage> _noVisiblePages() =>
       const <NavigationVisiblePage>[];
+}
+
+/// Number of pages to advance from [currentPageNumber], taking the scroll and
+/// spread modes into account (`PDFViewer.#getPageAdvance` upstream).
+///
+/// [visiblePages] is only invoked when the layout requires it.
+int computePageAdvance({
+  required int scrollMode,
+  required int spreadMode,
+  required int currentPageNumber,
+  required VisiblePagesProvider visiblePages,
+  bool previous = false,
+}) {
+  switch (scrollMode) {
+    case ScrollMode.wrapped:
+      final pageLayout = LinkedHashMap<int, List<int>>();
+      for (final view in visiblePages()) {
+        if (view.percent == 0 || view.widthPercent < 100) continue;
+        pageLayout.putIfAbsent(view.y, () => <int>[]).add(view.id);
+      }
+      for (final row in pageLayout.values) {
+        final currentIndex = row.indexOf(currentPageNumber);
+        if (currentIndex < 0) continue;
+        if (row.length == 1) break;
+
+        if (previous) {
+          for (var index = currentIndex - 1; index >= 0; index--) {
+            final currentId = row[index];
+            final expectedId = row[index + 1] - 1;
+            if (currentId < expectedId) {
+              return currentPageNumber - expectedId;
+            }
+          }
+        } else {
+          for (var index = currentIndex + 1; index < row.length; index++) {
+            final currentId = row[index];
+            final expectedId = row[index - 1] + 1;
+            if (currentId > expectedId) {
+              return expectedId - currentPageNumber;
+            }
+          }
+        }
+
+        if (previous) {
+          final firstId = row.first;
+          if (firstId < currentPageNumber) {
+            return currentPageNumber - firstId + 1;
+          }
+        } else {
+          final lastId = row.last;
+          if (lastId > currentPageNumber) {
+            return lastId - currentPageNumber + 1;
+          }
+        }
+        break;
+      }
+    case ScrollMode.horizontal:
+      break;
+    case ScrollMode.page:
+    case ScrollMode.vertical:
+      if (spreadMode == SpreadMode.none) break;
+      final parity = spreadMode - 1;
+      if (previous && currentPageNumber % 2 != parity) break;
+      if (!previous && currentPageNumber % 2 == parity) break;
+
+      final expectedId =
+          previous ? currentPageNumber - 1 : currentPageNumber + 1;
+      for (final view in visiblePages()) {
+        if (view.id != expectedId) continue;
+        if (view.percent > 0 && view.widthPercent == 100) return 2;
+        break;
+      }
+  }
+  return 1;
 }

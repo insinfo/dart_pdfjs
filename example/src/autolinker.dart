@@ -2,7 +2,7 @@
 // Licensed under the Apache License, Version 2.0.
 // Ported from pdf.js/web/autolinker.js.
 
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:web/web.dart' as web;
 
 import 'pdf_find_controller.dart';

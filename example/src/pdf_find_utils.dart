@@ -1,3 +1,4 @@
+import 'package:dart_pdfjs/pdfjs.dart' show toNFKC;
 // Copyright 2018 Mozilla Foundation
 // Licensed under the Apache License, Version 2.0.
 
@@ -54,11 +55,51 @@ CharacterType getCharacterType(int charCode) {
   return CharacterType.alphaLetter;
 }
 
-/// Compatibility characters whose NFKC representation is significant while
-/// searching. Dart has no built-in Unicode normalization API; the controller
-/// performs the equivalent deterministic mappings directly.
-String getNormalizeWithNfkc() =>
-    '\u00a0\u00bc-\u00be\ufb00-\ufb06\uff01-\uff5e';
+final RegExp _diacriticsRegex = RegExp(r'^\p{M}$', unicode: true);
+
+/// The BMP characters that must be replaced by their NFKC counterpart during
+/// a search (their NFKC form differs and they aren't combining marks).
+final Set<int> normalizeWithNfkcCharCodes = () {
+  final codes = <int>{};
+  for (var i = 0; i < 65536; i++) {
+    if (i >= 0xd800 && i <= 0xdfff) {
+      continue; // Skip surrogates since they're not valid Unicode scalar values.
+    }
+    final c = String.fromCharCode(i);
+    if (toNFKC(c) != c && !_diacriticsRegex.hasMatch(c)) {
+      codes.add(i);
+    }
+  }
+  return codes;
+}();
+
+String? _normalizeWithNfkc;
+
+/// [normalizeWithNfkcCharCodes] as the ranges string of pdf.js
+/// (`getNormalizeWithNFKC`), generated like upstream does at runtime.
+String getNormalizeWithNfkc() {
+  final cached = _normalizeWithNfkc;
+  if (cached != null) {
+    return cached;
+  }
+  final codes = normalizeWithNfkcCharCodes.toList()..sort();
+  final ranges = StringBuffer();
+  var i = 0;
+  while (i < codes.length) {
+    var j = i;
+    while (j + 1 < codes.length && codes[j + 1] == codes[j] + 1) {
+      j++;
+    }
+    ranges.write(String.fromCharCode(codes[i]));
+    if (j > i) {
+      ranges
+        ..write('-')
+        ..write(String.fromCharCode(codes[j]));
+    }
+    i = j + 1;
+  }
+  return _normalizeWithNfkc = ranges.toString();
+}
 
 /// Whether [charCode] is a Unicode combining mark relevant to PDF searching.
 ///

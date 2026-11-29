@@ -7,7 +7,9 @@ import '../shared/util.dart';
 import 'primitives.dart';
 import 'parser.dart';
 import 'core_utils.dart';
+import 'crypto.dart';
 import 'base_stream.dart';
+import 'stream.dart';
 
 class XRefEntry {
   int offset;
@@ -72,6 +74,7 @@ class XRef {
     final raw = trailer?.getRaw('Encrypt');
     return raw is Ref ? raw : null;
   }
+
   Dict? root;
   XRefTableState? tableState;
   XRefStreamState? streamState;
@@ -147,17 +150,24 @@ class XRef {
       if (ex is MissingDataException) {
         rethrow;
       }
-      warn('XRef.parse - Invalid "Encrypt" reference: "\$ex".');
+      warn('XRef.parse - Invalid "Encrypt" reference: "$ex".');
     }
 
     if (encryptDict is Dict) {
       final ids = trailerDict.get("ID");
-      // ignore: unused_local_variable
-      final String fileId =
-          (ids is List && ids.isNotEmpty) ? ids[0].toString() : "";
+      final fileId = (ids is List && ids.isNotEmpty && ids[0] is String)
+          ? ids[0] as String
+          : "";
+      // The 'Encrypt' dictionary itself should not be encrypted, and by
+      // setting `suppressEncryption` we can prevent an infinite loop inside
+      // of `XRef_fetchUncompressed` if the dictionary contains indirect
+      // objects (fixes issue7665.pdf).
       encryptDict.suppressEncryption = true;
-      // TODO: CipherTransformFactory instanciation
-      // this.encrypt = CipherTransformFactory(encryptDict, fileId, pdfManager.password);
+      encrypt = CipherTransformFactory(
+        encryptDict,
+        fileId,
+        pdfManager?.password as String?,
+      );
     }
 
     dynamic rootDict;
@@ -167,7 +177,7 @@ class XRef {
       if (ex is MissingDataException) {
         rethrow;
       }
-      warn('XRef.parse - Invalid "Root" reference: "\$ex".');
+      warn('XRef.parse - Invalid "Root" reference: "$ex".');
     }
 
     if (rootDict is Dict) {
@@ -181,7 +191,7 @@ class XRef {
         if (ex is MissingDataException) {
           rethrow;
         }
-        warn('XRef.parse - Invalid "Pages" reference: "\$ex".');
+        warn('XRef.parse - Invalid "Pages" reference: "$ex".');
       }
     }
 
@@ -267,7 +277,7 @@ class XRef {
 
         if (offsetObj is! int || genObj is! int || !(free || uncompressed)) {
           throw FormatException(
-              "Invalid entry in XRef subsection: \$first, \$count");
+              "Invalid entry in XRef subsection: $first, $count");
         }
 
         if (i == 0 && free && first == 1) {
@@ -376,7 +386,7 @@ class XRef {
           case 2:
             break;
           default:
-            throw FormatException("Invalid XRef entry type: \$type");
+            throw FormatException("Invalid XRef entry type: $type");
         }
 
         final targetIndex = first + i;
@@ -510,7 +520,7 @@ class XRef {
             updateEntries = true;
           } catch (ex) {
             if (ex is ParserEOFException) {
-              warn('indexObjects -- checking object ($token): "\$ex".');
+              warn('indexObjects -- checking object ($token): "$ex".');
             } else {
               updateEntries = true;
             }
@@ -723,7 +733,7 @@ class XRef {
         }
       } catch (e) {
         if (e is MissingDataException) rethrow;
-        info("(while reading XRef): \$e");
+        info("(while reading XRef): $e");
       }
       if (startXRefQueue.isNotEmpty) {
         startXRefQueue.removeAt(0);
@@ -775,7 +785,7 @@ class XRef {
 
     if (_pendingRefs.has(ref)) {
       _pendingRefs.remove(ref);
-      warn("Ignoring circular reference: \$ref.");
+      warn("Ignoring circular reference: $ref.");
       return circularRef;
     }
     _pendingRefs.put(ref);
@@ -806,7 +816,7 @@ class XRef {
     int num = ref.num;
 
     if (xrefEntry.gen != gen) {
-      final msg = "Inconsistent generation in XRef: \$ref";
+      final msg = "Inconsistent generation in XRef: $ref";
       if (_generationFallback && xrefEntry.gen < gen) {
         warn(msg);
         return fetchUncompressed(
@@ -830,7 +840,7 @@ class XRef {
     final obj3 = parser.getObj();
 
     if (obj1 != num || obj2 != gen || obj3 is! Cmd) {
-      throw XRefEntryException("Bad (uncompressed) XRef entry: \$ref");
+      throw XRefEntryException("Bad (uncompressed) XRef entry: $ref");
     }
     if (obj3.cmd != "obj") {
       if ((obj3).cmd.startsWith("obj")) {
@@ -839,7 +849,7 @@ class XRef {
           return num;
         }
       }
-      throw XRefEntryException("Bad (uncompressed) XRef entry: \$ref");
+      throw XRefEntryException("Bad (uncompressed) XRef entry: $ref");
     }
 
     dynamic parsedObj;
@@ -884,12 +894,12 @@ class XRef {
       final numObj = parser.getObj();
       if (numObj is! int) {
         throw FormatException(
-            "invalid object number in the ObjStm stream: \$numObj");
+            "invalid object number in the ObjStm stream: $numObj");
       }
       final offsetObj = parser.getObj();
       if (offsetObj is! int) {
         throw FormatException(
-            "invalid object offset in the ObjStm stream: \$offsetObj");
+            "invalid object offset in the ObjStm stream: $offsetObj");
       }
       nums[i] = numObj;
 
@@ -900,10 +910,8 @@ class XRef {
       offsets[i] = offsetObj;
     }
 
-    final start = ((objStmStream as dynamic).start != null
-            ? (objStmStream as dynamic).start as int
-            : 0) +
-        first;
+    // `(stream.start || 0)` upstream: decoded streams have no start.
+    final start = (objStmStream is Stream ? objStmStream.start : 0) + first;
     final parsedEntries = List<dynamic>.filled(n, null);
 
     for (int i = 0; i < n; ++i) {
@@ -931,7 +939,7 @@ class XRef {
 
     final result = parsedEntries[xrefEntry.gen];
     if (result == null) {
-      throw XRefEntryException("Bad (compressed) XRef entry: \$ref");
+      throw XRefEntryException("Bad (compressed) XRef entry: $ref");
     }
     return result;
   }

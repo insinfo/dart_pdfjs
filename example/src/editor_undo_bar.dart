@@ -8,9 +8,10 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 import 'event_utils.dart';
+import 'package:dart_pdfjs/pdfjs_web.dart' show EditorUndoBarDelegate;
 
 /// Displays the transient undo notification used by annotation editors.
-class EditorUndoBar {
+class EditorUndoBar implements EditorUndoBarDelegate {
   EditorUndoBar({
     required this.container,
     required this.message,

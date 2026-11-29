@@ -1,7 +1,7 @@
 @TestOn('browser')
 library;
 
-import 'package:pdfjs/src/display/optional_content_config.dart';
+import 'package:dart_pdfjs/src/display/optional_content_config.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

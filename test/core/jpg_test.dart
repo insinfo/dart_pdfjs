@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/jpg.dart';
+import 'package:dart_pdfjs/src/core/jpg.dart';
 import 'package:test/test.dart';
 
 void main() {

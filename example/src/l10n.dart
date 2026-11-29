@@ -1,6 +1,8 @@
 // Copyright 2023 Mozilla Foundation
 // Ported to Dart, 2026. Apache License 2.0.
 
+import 'package:dart_pdfjs/pdfjs_web.dart' show EditorL10n;
+
 /// One localization message requested from a backend.
 class L10nRequest {
   final String id;
@@ -37,7 +39,7 @@ abstract interface class LocalizationBackend {
 ///
 /// Language codes are normalized to lowercase, matching PDF.js. An explicit
 /// [isRtl] value overrides the direction inferred from the language.
-class L10n {
+class L10n implements EditorL10n {
   static const Map<String, String> _partialLanguageCodes = {
     'en': 'en-us',
     'es': 'es-es',
@@ -155,6 +157,3 @@ class L10n {
     return _rtlLanguages.contains(shortCode);
   }
 }
-
-/// The browser-specific GenericL10n implementation is ported separately.
-typedef GenericL10n = L10n;

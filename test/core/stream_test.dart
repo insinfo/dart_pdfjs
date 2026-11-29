@@ -3,9 +3,9 @@
 
 import 'dart:typed_data';
 import 'package:test/test.dart';
-import 'package:pdfjs/src/core/predictor_stream.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/stream.dart';
+import 'package:dart_pdfjs/src/core/predictor_stream.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/stream.dart';
 
 void main() {
   group('stream', () {

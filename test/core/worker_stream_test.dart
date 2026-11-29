@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/worker_stream.dart';
+import 'package:dart_pdfjs/src/core/worker_stream.dart';
 import 'package:test/test.dart';
 
 class MockReadableReader {

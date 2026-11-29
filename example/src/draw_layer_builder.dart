@@ -2,7 +2,7 @@
 // Licensed under the Apache License, Version 2.0.
 // Ported from pdf.js/web/draw_layer_builder.js.
 
-import 'package:pdfjs/src/display/draw_layer.dart';
+import 'package:dart_pdfjs/src/display/draw_layer.dart';
 import 'package:web/web.dart' as web;
 
 /// Owns the drawing overlay used by annotation editors.

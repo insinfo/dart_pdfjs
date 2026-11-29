@@ -4,21 +4,14 @@
 import 'dart:convert';
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/shared/util.dart' show AnnotationEditorType;
+import 'package:dart_pdfjs/pdfjs_web.dart'
+    show AnnotationEditorType, AnnotationEditorUIManager, ColorPicker;
 import 'package:web/web.dart' as web;
 
 import 'event_utils.dart';
 import 'ui_utils.dart';
 
 /// Adapter implemented by the annotation editor color-picker port.
-abstract interface class MainHighlightColorPicker {
-  web.HTMLElement renderMainDropdown();
-  void updateColor(Object? value);
-}
-
-typedef MainHighlightColorPickerFactory = MainHighlightColorPicker Function(
-    Object uiManager);
-
 final class ToolbarOptions {
   const ToolbarOptions({
     required this.container,
@@ -88,7 +81,6 @@ final class Toolbar {
     this.options,
     this.eventBus, {
     int toolbarDensity = 0,
-    this.colorPickerFactory,
   }) {
     _bindListeners();
     _updateToolbarDensity({'value': toolbarDensity});
@@ -97,8 +89,7 @@ final class Toolbar {
 
   final ToolbarOptions options;
   final EventBus eventBus;
-  final MainHighlightColorPickerFactory? colorPickerFactory;
-  MainHighlightColorPicker? _colorPicker;
+  ColorPicker? _colorPicker;
 
   int pageNumber = 0;
   String? pageLabel;
@@ -243,17 +234,15 @@ final class Toolbar {
 
     if (options.editorHighlightColorPicker != null) {
       eventBus.internalOn('annotationeditoruimanager', (data) {
-        final manager = (data as Map)['uiManager'];
-        final factory = colorPickerFactory;
-        if (manager == null || factory == null) return;
-        final picker = _colorPicker = factory(manager);
-        if (manager is MainHighlightColorPickerOwner) {
-          manager.setMainHighlightColorPicker(picker);
-        }
-        options.editorHighlightColorPicker!.append(picker.renderMainDropdown());
+        final uiManager = (data as Map)['uiManager'];
+        if (uiManager is! AnnotationEditorUIManager) return;
+        final cp = _colorPicker = ColorPicker(uiManager: uiManager);
+        uiManager.setMainHighlightColorPicker(cp);
+        options.editorHighlightColorPicker!.append(cp.renderMainDropdown());
       });
       eventBus.internalOn('mainhighlightcolorpickerupdatecolor', (data) {
-        _colorPicker?.updateColor((data as Map)['value']);
+        final value = (data as Map)['value'];
+        if (value is String) _colorPicker?.updateColor(value);
       });
     }
   }
@@ -362,8 +351,4 @@ final class Toolbar {
 
 abstract interface class PagesMapper {
   int get pagesNumber;
-}
-
-abstract interface class MainHighlightColorPickerOwner {
-  void setMainHighlightColorPicker(MainHighlightColorPicker picker);
 }

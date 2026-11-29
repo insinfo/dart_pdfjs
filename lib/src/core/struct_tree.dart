@@ -33,7 +33,9 @@ class StructTreeRoot {
   StructTreeRoot(this.xref, this.dict, dynamic ref)
       : ref = ref is Ref ? ref : null;
 
-  int getKidPosition(dynamic kidRef) {
+  /// The position of [kidRef] in the `/K` entry, `-1` when `/K` can't be
+  /// used, or `null` (`NaN` in pdf.js) when [kidRef] isn't one of its kids.
+  int? getKidPosition(dynamic kidRef) {
     if (!_kidRefPositionsInitialized) {
       _kidRefPositionsInitialized = true;
       final obj = dict.get('K');
@@ -56,7 +58,7 @@ class StructTreeRoot {
     }
     final positions = _kidRefToPosition;
     if (positions != null) {
-      return positions[kidRef.toString()] ?? -1;
+      return positions[kidRef.toString()];
     }
     return -1;
   }
@@ -888,9 +890,7 @@ class StructTreePage {
 
   bool addTopLevelNode(Dict dict, StructElementNode element) {
     final index = root.getKidPosition(dict.objId);
-    // NaN check: in Dart, after toInt() of NaN, we get 0.
-    // We use a sentinel approach here.
-    if (index == double.nan.toInt()) {
+    if (index == null) {
       return false;
     }
     if (index != -1) {

@@ -1,8 +1,8 @@
 // Copyright 2017 Mozilla Foundation
 // Ported to Dart, 2026. Apache License 2.0.
 
-import 'package:pdfjs/src/core/operator_list.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/operator_list.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 
 class MockStreamSink {

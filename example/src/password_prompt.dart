@@ -4,7 +4,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 
-import 'package:pdfjs/src/shared/util.dart' show PasswordResponses;
+import 'package:dart_pdfjs/src/shared/util.dart' show PasswordResponses;
 import 'package:web/web.dart' as web;
 
 import 'overlay_manager.dart';

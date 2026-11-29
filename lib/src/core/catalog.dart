@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../shared/util.dart';
@@ -36,10 +37,42 @@ String? _fetchRemoteDest(Dict action) {
     if (dest is String) {
       return stringToPDFString(dest, keepEscapeSequence: true);
     } else if (_isValidExplicitDest(dest)) {
-      return dest.toString();
+      return _jsonStringify(dest);
     }
   }
   return null;
+}
+
+/// `JSON.stringify` of an explicit destination (`Name`s and `Ref`s are
+/// serialized as their properties, as upstream).
+String _jsonStringify(Object? value) {
+  if (value == null) {
+    return 'null';
+  }
+  if (value is bool) {
+    return '$value';
+  }
+  if (value is num) {
+    if (!value.isFinite) {
+      return 'null';
+    }
+    return value == value.truncateToDouble() && value.abs() < 1e21
+        ? value.toInt().toString()
+        : value.toString();
+  }
+  if (value is String) {
+    return jsonEncode(value);
+  }
+  if (value is Name) {
+    return '{"name":${jsonEncode(value.name)}}';
+  }
+  if (value is Ref) {
+    return '{"num":${value.num},"gen":${value.gen}}';
+  }
+  if (value is List) {
+    return '[${value.map(_jsonStringify).join(',')}]';
+  }
+  return jsonEncode(value.toString());
 }
 
 class Catalog {
@@ -211,7 +244,16 @@ class Catalog {
     return _catDict.has('StructTreeRoot');
   }
 
+  // `shadow` doesn't cache in Dart: the struct tree root is memoized here
+  // since, as in pdf.js, the annotations register their ids on the very
+  // instance that is later used to build the page structure trees.
+  bool _structTreeRootRead = false;
+  StructTreeRoot? _structTreeRoot;
+
   StructTreeRoot? get structTreeRoot {
+    if (_structTreeRootRead) {
+      return _structTreeRoot;
+    }
     StructTreeRoot? structTree;
     try {
       structTree = _readStructTreeRoot();
@@ -221,7 +263,8 @@ class Catalog {
       }
       warn('Unable read to structTreeRoot info.');
     }
-    return shadow(this, 'structTreeRoot', structTree);
+    _structTreeRootRead = true;
+    return _structTreeRoot = shadow(this, 'structTreeRoot', structTree);
   }
 
   StructTreeRoot? _readStructTreeRoot() {
@@ -252,7 +295,8 @@ class Catalog {
     _actualNumPages = num;
   }
 
-  Future<Map<int, List<dynamic>>> getAllPageDicts([bool recoveryMode = false]) async {
+  Future<Map<int, List<dynamic>>> getAllPageDicts(
+      [bool recoveryMode = false]) async {
     final map = <int, List<dynamic>>{};
     final count = numPages;
     for (var i = 0; i < count; i++) {
@@ -297,6 +341,91 @@ class Catalog {
     builtInCMapCache.clear();
     standardFontDataCache.clear();
     systemFontCache.clear();
+  }
+
+  Future<int> getPageIndex(Ref pageRef) async {
+    final cachedPageIndex = pageIndexCache.get(pageRef);
+    if (cachedPageIndex is int) {
+      return cachedPageIndex;
+    }
+
+    // The page tree nodes have the count of all the leaves below them. To get
+    // how many pages are before we just have to walk up the tree and keep
+    // adding the count of siblings to the left of the node.
+    Future<(int, Object?)?> pagesBeforeRef(Object? kidRef) async {
+      var total = 0;
+      if (kidRef is! Ref) {
+        throw FormatError('ref object is not a reference');
+      }
+      final node = await xref.fetchAsync(kidRef);
+      if (isRefsEqual(kidRef, pageRef) &&
+          !isDict(node, 'Page') &&
+          !(node is Dict && !node.has('Type') && node.has('Contents'))) {
+        throw FormatError(
+          'The reference does not point to a /Page dictionary.',
+        );
+      }
+      if (node == null) {
+        return null;
+      }
+      if (node is! Dict) {
+        throw FormatError('Node must be a dictionary.');
+      }
+      final parentRef = node.getRaw('Parent');
+      final parent = await node.getAsync('Parent');
+      if (parent == null) {
+        return null;
+      }
+      if (parent is! Dict) {
+        throw FormatError('Parent must be a dictionary.');
+      }
+      final kids = await parent.getAsync('Kids');
+      if (kids == null) {
+        return null;
+      }
+
+      final kidPromises = <Future<void>>[];
+      var found = false;
+      for (final kid in kids as List) {
+        if (kid is! Ref) {
+          throw FormatError('Kid must be a reference.');
+        }
+        if (isRefsEqual(kid, kidRef)) {
+          found = true;
+          break;
+        }
+        kidPromises.add(
+          xref.fetchAsync(kid).then((obj) {
+            if (obj is! Dict) {
+              throw FormatError('Kid node must be a dictionary.');
+            }
+            if (obj.has('Count')) {
+              total += (obj.get('Count') as num).toInt();
+            } else {
+              // Page leaf node.
+              total++;
+            }
+          }),
+        );
+      }
+      if (!found) {
+        throw FormatError("Kid reference not found in parent's kids.");
+      }
+      await Future.wait(kidPromises);
+      return (total, parentRef);
+    }
+
+    var total = 0;
+    Object? next = pageRef;
+    while (true) {
+      final args = await pagesBeforeRef(next);
+      if (args == null) {
+        pageIndexCache.put(pageRef, total);
+        return total;
+      }
+      total += args.$1;
+      next = args.$2;
+    }
   }
 
   Future<List<dynamic>> getPageDict(int pageIndex) async {
@@ -587,6 +716,279 @@ class Catalog {
     }
     final numberTree = NumberTree(obj, xref);
     return numberTree.getAll();
+  }
+
+  bool _permissionsRead = false;
+  List<int>? _permissions;
+
+  /// The permission flags (`PermissionFlag` values) of an encrypted document,
+  /// or `null`.
+  List<int>? get permissions {
+    if (_permissionsRead) return _permissions;
+    List<int>? permissions;
+    try {
+      permissions = _readPermissions();
+    } catch (ex) {
+      if (ex is MissingDataException) {
+        rethrow;
+      }
+      warn('Unable to read permissions.');
+    }
+    _permissionsRead = true;
+    return _permissions = permissions;
+  }
+
+  List<int>? _readPermissions() {
+    final encrypt = xref.trailer?.get('Encrypt');
+    if (encrypt is! Dict) {
+      return null;
+    }
+
+    final p = encrypt.get('P');
+    if (p is! num) {
+      return null;
+    }
+
+    // PDF integer objects are represented internally in signed 2's complement
+    // form. Therefore, convert the signed decimal integer to a signed 2's
+    // complement binary integer so we can use regular bitwise operations on it.
+    final flags = (p.toInt() + 0x100000000) & 0xffffffff;
+
+    const allFlags = <int>[
+      PermissionFlag.print,
+      PermissionFlag.modifyContents,
+      PermissionFlag.copy,
+      PermissionFlag.modifyAnnotations,
+      PermissionFlag.fillInteractiveForms,
+      PermissionFlag.copyForAccessibility,
+      PermissionFlag.assemble,
+      PermissionFlag.printHighQuality,
+    ];
+    return <int>[
+      for (final value in allFlags)
+        if (flags & value != 0) value,
+    ];
+  }
+
+  bool _optionalContentConfigRead = false;
+  Map<String, dynamic>? _optionalContentConfig;
+
+  /// The default optional content configuration (`/OCProperties`), in the
+  /// shape consumed by the display `OptionalContentConfig`.
+  Map<String, dynamic>? get optionalContentConfig {
+    if (_optionalContentConfigRead) return _optionalContentConfig;
+    Map<String, dynamic>? config;
+    try {
+      config = _computeOptionalContentConfig();
+    } catch (ex) {
+      if (ex is MissingDataException) {
+        rethrow;
+      }
+      warn('Unable to read optional content config: $ex');
+    }
+    _optionalContentConfigRead = true;
+    return _optionalContentConfig = config;
+  }
+
+  Map<String, dynamic>? _computeOptionalContentConfig() {
+    final properties = _catDict.get('OCProperties');
+    if (properties is! Dict) {
+      return null;
+    }
+    final defaultConfig = properties.get('D');
+    if (defaultConfig is! Dict) {
+      return null;
+    }
+    final groupsData = properties.get('OCGs');
+    if (groupsData is! List) {
+      return null;
+    }
+    final groupRefCache = RefSetCache();
+    // Ensure all the optional content groups are valid.
+    for (final groupRef in groupsData) {
+      if (groupRef is! Ref || groupRefCache.has(groupRef)) {
+        continue;
+      }
+      groupRefCache.put(groupRef, _readOptionalContentGroup(groupRef));
+    }
+    return _readOptionalContentConfig(defaultConfig, groupRefCache);
+  }
+
+  Map<String, dynamic> _readOptionalContentGroup(Ref groupRef) {
+    final group = xref.fetch(groupRef);
+    final usageObj = <String, dynamic>{'print': null, 'view': null};
+    final obj = <String, dynamic>{
+      'id': groupRef.toString(),
+      'name': null,
+      'intent': null,
+      'usage': usageObj,
+      'rbGroups': <Set<String>>[],
+    };
+    if (group is! Dict) {
+      return obj;
+    }
+
+    final name = group.get('Name');
+    if (name is String) {
+      obj['name'] = stringToPDFString(name);
+    }
+
+    var intent = group.getArray('Intent');
+    if (intent is! List) {
+      intent = [intent];
+    }
+    if (intent.every((i) => i is Name)) {
+      obj['intent'] = [for (final i in intent) (i as Name).name];
+    }
+
+    final usage = group.get('Usage');
+    if (usage is! Dict) {
+      return obj;
+    }
+
+    final print = usage.get('Print');
+    if (print is Dict) {
+      final printState = print.get('PrintState');
+      if (printState is Name &&
+          (printState.name == 'ON' || printState.name == 'OFF')) {
+        usageObj['print'] = <String, dynamic>{'printState': printState.name};
+      }
+    }
+
+    final view = usage.get('View');
+    if (view is Dict) {
+      final viewState = view.get('ViewState');
+      if (viewState is Name &&
+          (viewState.name == 'ON' || viewState.name == 'OFF')) {
+        usageObj['view'] = <String, dynamic>{'viewState': viewState.name};
+      }
+    }
+
+    return obj;
+  }
+
+  Map<String, dynamic> _readOptionalContentConfig(
+    Dict config,
+    RefSetCache groupRefCache,
+  ) {
+    const maxNestedLevels = 10;
+    final parsedOrderRefs = RefSet();
+
+    List<String> parseOnOff(Object? refs) {
+      final onParsed = <String>[];
+      if (refs is List) {
+        for (final value in refs) {
+          if (value is Ref && groupRefCache.has(value)) {
+            onParsed.add(value.toString());
+          }
+        }
+      }
+      return onParsed;
+    }
+
+    late Map<String, dynamic>? Function(Object? ref, int nestedLevels)
+        parseNestedOrder;
+
+    List<dynamic>? parseOrder(Object? refs, [int nestedLevels = 0]) {
+      if (refs is! List) {
+        return null;
+      }
+      final order = <dynamic>[];
+
+      for (final value in refs) {
+        if (value is Ref && groupRefCache.has(value)) {
+          parsedOrderRefs.put(value); // Handle "hidden" groups, see below.
+
+          order.add(value.toString());
+          continue;
+        }
+        // Handle nested /Order arrays (see e.g. issue 9462 and bug 1240641).
+        final nestedOrder = parseNestedOrder(value, nestedLevels);
+        if (nestedOrder != null) {
+          order.add(nestedOrder);
+        }
+      }
+
+      if (nestedLevels > 0) {
+        return order;
+      }
+      final hiddenGroups = <String>[];
+      for (final [groupRef, _] in groupRefCache.items()) {
+        if (parsedOrderRefs.has(groupRef)) {
+          continue;
+        }
+        hiddenGroups.add(groupRef.toString());
+      }
+      if (hiddenGroups.isNotEmpty) {
+        order.add(<String, dynamic>{'name': null, 'order': hiddenGroups});
+      }
+
+      return order;
+    }
+
+    parseNestedOrder = (ref, nestedLevels) {
+      if (++nestedLevels > maxNestedLevels) {
+        warn('parseNestedOrder - reached MAX_NESTED_LEVELS.');
+        return null;
+      }
+      final value = xref.fetchIfRef(ref);
+      if (value is! List || value.isEmpty) {
+        return null;
+      }
+      final nestedName = xref.fetchIfRef(value[0]);
+      if (nestedName is! String) {
+        return null;
+      }
+      final nestedOrder = parseOrder(value.sublist(1), nestedLevels);
+      if (nestedOrder == null || nestedOrder.isEmpty) {
+        return null;
+      }
+      return <String, dynamic>{
+        'name': stringToPDFString(nestedName),
+        'order': nestedOrder,
+      };
+    };
+
+    void parseRBGroups(Object? rbGroups) {
+      if (rbGroups is! List) {
+        return;
+      }
+
+      for (final value in rbGroups) {
+        final rbGroup = xref.fetchIfRef(value);
+        if (rbGroup is! List || rbGroup.isEmpty) {
+          continue;
+        }
+        final parsedRbGroup = <String>{};
+
+        for (final ref in rbGroup) {
+          if (ref is Ref &&
+              groupRefCache.has(ref) &&
+              !parsedRbGroup.contains(ref.toString())) {
+            parsedRbGroup.add(ref.toString());
+            // Keep a record of which RB groups the current OCG belongs to.
+            ((groupRefCache.get(ref) as Map<String, dynamic>)['rbGroups']
+                    as List<Set<String>>)
+                .add(parsedRbGroup);
+          }
+        }
+      }
+    }
+
+    parseRBGroups(config.get('RBGroups'));
+
+    final name = config.get('Name');
+    final creator = config.get('Creator');
+    final baseState = config.get('BaseState');
+    return <String, dynamic>{
+      'name': name is String ? stringToPDFString(name) : null,
+      'creator': creator is String ? stringToPDFString(creator) : null,
+      'baseState': baseState is Name ? baseState.name : null,
+      'on': parseOnOff(config.get('ON')),
+      'off': parseOnOff(config.get('OFF')),
+      'order': parseOrder(config.get('Order')),
+      'groups': [...groupRefCache],
+    };
   }
 
   List<String>? get pageLabels {

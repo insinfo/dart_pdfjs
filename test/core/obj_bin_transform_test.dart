@@ -4,8 +4,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/obj_bin_transform_core.dart';
-import 'package:pdfjs/src/display/obj_bin_transform_display.dart';
+import 'package:dart_pdfjs/src/core/obj_bin_transform_core.dart';
+import 'package:dart_pdfjs/src/display/obj_bin_transform_display.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -2,8 +2,8 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'package:test/test.dart';
-import 'package:pdfjs/src/core/name_number_tree.dart';
-import 'package:pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/name_number_tree.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
 import '../test_utils.dart';
 
 void main() {

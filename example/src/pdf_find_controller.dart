@@ -4,6 +4,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dart_pdfjs/pdfjs.dart' show toNFD, toNFKC;
+
 import 'event_utils.dart';
 import 'pdf_find_utils.dart';
 
@@ -179,143 +181,24 @@ const _charactersToNormalize = <int, String>{
 
 // Canonical decompositions needed by the Latin scripts most often found in
 // PDF text. Hangul is handled algorithmically below.
-const _latinDecomposition = <int, String>{
-  0x00c0: 'A\u0300',
-  0x00c1: 'A\u0301',
-  0x00c2: 'A\u0302',
-  0x00c3: 'A\u0303',
-  0x00c4: 'A\u0308',
-  0x00c5: 'A\u030a',
-  0x00c7: 'C\u0327',
-  0x00c8: 'E\u0300',
-  0x00c9: 'E\u0301',
-  0x00ca: 'E\u0302',
-  0x00cb: 'E\u0308',
-  0x00cc: 'I\u0300',
-  0x00cd: 'I\u0301',
-  0x00ce: 'I\u0302',
-  0x00cf: 'I\u0308',
-  0x00d1: 'N\u0303',
-  0x00d2: 'O\u0300',
-  0x00d3: 'O\u0301',
-  0x00d4: 'O\u0302',
-  0x00d5: 'O\u0303',
-  0x00d6: 'O\u0308',
-  0x00d9: 'U\u0300',
-  0x00da: 'U\u0301',
-  0x00db: 'U\u0302',
-  0x00dc: 'U\u0308',
-  0x00dd: 'Y\u0301',
-  0x00e0: 'a\u0300',
-  0x00e1: 'a\u0301',
-  0x00e2: 'a\u0302',
-  0x00e3: 'a\u0303',
-  0x00e4: 'a\u0308',
-  0x00e5: 'a\u030a',
-  0x00e7: 'c\u0327',
-  0x00e8: 'e\u0300',
-  0x00e9: 'e\u0301',
-  0x00ea: 'e\u0302',
-  0x00eb: 'e\u0308',
-  0x00ec: 'i\u0300',
-  0x00ed: 'i\u0301',
-  0x00ee: 'i\u0302',
-  0x00ef: 'i\u0308',
-  0x00f1: 'n\u0303',
-  0x00f2: 'o\u0300',
-  0x00f3: 'o\u0301',
-  0x00f4: 'o\u0302',
-  0x00f5: 'o\u0303',
-  0x00f6: 'o\u0308',
-  0x00f9: 'u\u0300',
-  0x00fa: 'u\u0301',
-  0x00fb: 'u\u0302',
-  0x00fc: 'u\u0308',
-  0x00fd: 'y\u0301',
-  0x00ff: 'y\u0308',
-  0x0100: 'A\u0304',
-  0x0101: 'a\u0304',
-  0x0102: 'A\u0306',
-  0x0103: 'a\u0306',
-  0x0104: 'A\u0328',
-  0x0105: 'a\u0328',
-  0x0106: 'C\u0301',
-  0x0107: 'c\u0301',
-  0x0108: 'C\u0302',
-  0x0109: 'c\u0302',
-  0x010a: 'C\u0307',
-  0x010b: 'c\u0307',
-  0x010c: 'C\u030c',
-  0x010d: 'c\u030c',
-  0x010e: 'D\u030c',
-  0x010f: 'd\u030c',
-  0x0112: 'E\u0304',
-  0x0113: 'e\u0304',
-  0x0116: 'E\u0307',
-  0x0117: 'e\u0307',
-  0x0118: 'E\u0328',
-  0x0119: 'e\u0328',
-  0x011a: 'E\u030c',
-  0x011b: 'e\u030c',
-  0x0128: 'I\u0303',
-  0x0129: 'i\u0303',
-  0x012a: 'I\u0304',
-  0x012b: 'i\u0304',
-  0x0139: 'L\u0301',
-  0x013a: 'l\u0301',
-  0x0143: 'N\u0301',
-  0x0144: 'n\u0301',
-  0x0147: 'N\u030c',
-  0x0148: 'n\u030c',
-  0x014c: 'O\u0304',
-  0x014d: 'o\u0304',
-  0x0154: 'R\u0301',
-  0x0155: 'r\u0301',
-  0x0158: 'R\u030c',
-  0x0159: 'r\u030c',
-  0x015a: 'S\u0301',
-  0x015b: 's\u0301',
-  0x015e: 'S\u0327',
-  0x015f: 's\u0327',
-  0x0160: 'S\u030c',
-  0x0161: 's\u030c',
-  0x0164: 'T\u030c',
-  0x0165: 't\u030c',
-  0x0168: 'U\u0303',
-  0x0169: 'u\u0303',
-  0x016a: 'U\u0304',
-  0x016b: 'u\u0304',
-  0x016e: 'U\u030a',
-  0x016f: 'u\u030a',
-  0x0178: 'Y\u0308',
-  0x0179: 'Z\u0301',
-  0x017a: 'z\u0301',
-  0x017b: 'Z\u0307',
-  0x017c: 'z\u0307',
-  0x017d: 'Z\u030c',
-  0x017e: 'z\u030c',
-};
 
+/// Normalizes one character of the page text as pdf.js' `normalize()` does:
+/// the text is in NFD (diacritics become combining marks, Hangul syllables
+/// are decomposed), then `CHARACTERS_TO_NORMALIZE` (quotes, fractions, ...)
+/// and the NFKC form of compatibility characters are applied.
 String _decomposeRune(int rune) {
-  final direct = _charactersToNormalize[rune] ?? _latinDecomposition[rune];
-  if (direct != null) return direct;
-  if (rune >= 0xff01 && rune <= 0xff5e) {
-    return String.fromCharCode(rune - 0xfee0);
+  final output = StringBuffer();
+  for (final decomposed in toNFD(String.fromCharCode(rune)).runes) {
+    final replacement = _charactersToNormalize[decomposed];
+    if (replacement != null) {
+      output.write(replacement);
+    } else if (normalizeWithNfkcCharCodes.contains(decomposed)) {
+      output.write(toNFKC(String.fromCharCode(decomposed)));
+    } else {
+      output.writeCharCode(decomposed);
+    }
   }
-  // Unicode Hangul canonical decomposition (UAX #15).
-  if (rune >= 0xac00 && rune <= 0xd7a3) {
-    const sBase = 0xac00, lBase = 0x1100, vBase = 0x1161, tBase = 0x11a7;
-    const vCount = 21, tCount = 28, nCount = vCount * tCount;
-    final sIndex = rune - sBase;
-    final result = <int>[
-      lBase + sIndex ~/ nCount,
-      vBase + (sIndex % nCount) ~/ tCount,
-    ];
-    final tIndex = sIndex % tCount;
-    if (tIndex != 0) result.add(tBase + tIndex);
-    return String.fromCharCodes(result);
-  }
-  return String.fromCharCode(rune);
+  return output.toString();
 }
 
 bool _isLetter(int rune) {

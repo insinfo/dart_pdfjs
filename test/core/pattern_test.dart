@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/colorspace_utils.dart';
-import 'package:pdfjs/src/core/pattern.dart';
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/colorspace_utils.dart';
+import 'package:dart_pdfjs/src/core/pattern.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 
 class MockPdfFunctionFactory {

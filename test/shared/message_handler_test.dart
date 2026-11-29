@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/shared/message_handler.dart';
+import 'package:dart_pdfjs/src/shared/message_handler.dart';
 
 class MockComObj extends ComObj {
   Function(dynamic)? onMessage;

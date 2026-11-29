@@ -5,8 +5,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 
-import 'package:pdfjs/pdfjs.dart' as pdfjs;
-import 'package:pdfjs/src/display/display_utils.dart' show OutputScale;
+import 'package:dart_pdfjs/pdfjs.dart' as pdfjs;
+import 'package:dart_pdfjs/src/display/display_utils.dart' show OutputScale;
+import 'package:dart_pdfjs/src/display/optional_content_config.dart'
+    show OptionalContentConfig;
 import 'package:web/web.dart' as web;
 
 import 'app_options.dart';
@@ -56,8 +58,7 @@ final class PdfJsThumbnailRenderTask implements ThumbnailRenderTask {
 
   @override
   set onContinue(void Function(void Function())? callback) {
-    // The current Dart renderer runs an operator list atomically. This setter
-    // remains part of the contract for incremental render backends.
+    task.onContinue = callback;
   }
 
   @override
@@ -82,16 +83,75 @@ final class PdfJsThumbnailPage implements ThumbnailPdfPage {
     if (canvasContext == null) {
       throw StateError('A 2D canvas context is required for thumbnails.');
     }
-    return PdfJsThumbnailRenderTask(
-      page.render(
-        pdfjs.RenderParameters(
-          canvasContext: canvasContext,
-          viewport: context.viewport,
-          transform: context.transform,
-          background: context.pageColors?.background ?? '#ffffff',
-        ),
+    pdfjs.RenderTask start(OptionalContentConfig? optionalContentConfig) =>
+        page.render(
+          pdfjs.RenderParameters(
+            canvasContext: canvasContext,
+            viewport: context.viewport,
+            transform: context.transform,
+            background: context.pageColors?.background ?? '#ffffff',
+            optionalContentConfig: optionalContentConfig,
+          ),
+        );
+    final optionalContentConfigPromise = context.optionalContentConfig;
+    if (optionalContentConfigPromise == null) {
+      return PdfJsThumbnailRenderTask(start(null));
+    }
+    return _DeferredThumbnailRenderTask(
+      optionalContentConfigPromise,
+      (config) => start(config is OptionalContentConfig ? config : null),
+    );
+  }
+}
+
+/// A render task started once the `optionalContentConfigPromise` resolved,
+/// as the display API takes a resolved [OptionalContentConfig].
+final class _DeferredThumbnailRenderTask implements ThumbnailRenderTask {
+  _DeferredThumbnailRenderTask(
+    Future<Object?> optionalContentConfig,
+    pdfjs.RenderTask Function(Object? config) start,
+  ) {
+    unawaited(
+      optionalContentConfig.then<void>((config) {
+        if (_cancelled) {
+          throw pdfjs.RenderingCancelledException('Rendering cancelled.');
+        }
+        final task = _task = start(config);
+        return task.promise;
+      }).then(
+        (_) {
+          if (!_completer.isCompleted) _completer.complete();
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!_completer.isCompleted) {
+            _completer.completeError(error, stackTrace);
+          }
+        },
       ),
     );
+  }
+
+  final Completer<void> _completer = Completer<void>();
+  pdfjs.RenderTask? _task;
+  bool _cancelled = false;
+
+  @override
+  Future<void> get promise => _completer.future;
+
+  @override
+  set onContinue(void Function(void Function())? callback) {}
+
+  @override
+  void cancel() {
+    _cancelled = true;
+    final task = _task;
+    if (task != null) {
+      task.cancel();
+    } else if (!_completer.isCompleted) {
+      _completer.completeError(
+        pdfjs.RenderingCancelledException('Rendering cancelled.'),
+      );
+    }
   }
 }
 

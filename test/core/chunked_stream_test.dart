@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/chunked_stream.dart';
-import 'package:pdfjs/src/core/core_utils.dart';
+import 'package:dart_pdfjs/src/core/chunked_stream.dart';
+import 'package:dart_pdfjs/src/core/core_utils.dart';
 import 'package:test/test.dart';
 
 void main() {

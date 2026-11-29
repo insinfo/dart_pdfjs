@@ -1,14 +1,17 @@
 // Copyright 2012 Mozilla Foundation (original JS)
 // Ported to Dart, 2026. Apache License 2.0.
 
-import 'dart:typed_data';
+import 'dart:convert' show utf8;
 import 'dart:math' show Random;
+import 'dart:typed_data';
 
 import '../shared/util.dart';
 import 'decrypt_stream.dart';
 import 'calculate_sha256.dart';
 import 'calculate_sha_other.dart';
 import 'base_stream.dart';
+import 'calculate_md5.dart';
+import 'primitives.dart';
 
 class ARCFourCipher {
   int a = 0;
@@ -1087,8 +1090,16 @@ abstract class AESBaseCipher {
     return output;
   }
 
+  /// Set once the IV has been read: pdf.js then replaces `decryptBlock` with
+  /// `_decryptBlock2`, so that the following chunks of a stream are not
+  /// mistaken for a new IV.
+  bool _decrypting = false;
+
   Uint8List decryptBlock(Uint8List data,
       [bool finalize = false, Uint8List? ivArg]) {
+    if (_decrypting) {
+      return _decryptBlock2(data, finalize);
+    }
     final sourceLength = data.length;
     final currentBuffer = this.buffer;
     int currentBufferLength = this.bufferPosition;
@@ -1110,6 +1121,8 @@ abstract class AESBaseCipher {
     }
     this.buffer = Uint8List(16);
     this.bufferPosition = 0;
+    // starting decryption
+    _decrypting = true;
     return _decryptBlock2(data, finalize);
   }
 
@@ -1666,5 +1679,465 @@ class CipherTransform {
     Uint8List data = stringToBytes(s);
     data = cipher.encrypt(data);
     return bytesToString(data);
+  }
+}
+
+typedef _CipherConstructor = dynamic Function();
+
+/// Builds the [CipherTransform]s used to decrypt the objects of an encrypted
+/// document from its `Encrypt` dictionary (Standard security handler,
+/// algorithms 1, 2, 4 and 5 / revisions 2 to 6).
+class CipherTransformFactory {
+  CipherTransformFactory(Dict dict, String fileId, String? password)
+      : dict = dict {
+    final filter = dict.get('Filter');
+    if (!isName(filter, 'Standard')) {
+      throw FormatError('unknown encryption method');
+    }
+    filterName = (filter as Name).name;
+    final algorithm = dict.get('V');
+    if (algorithm is! int ||
+        (algorithm != 1 &&
+            algorithm != 2 &&
+            algorithm != 4 &&
+            algorithm != 5)) {
+      throw FormatError('unsupported encryption algorithm');
+    }
+    this.algorithm = algorithm;
+    var keyLength = dict.get('Length');
+    if (keyLength == null || keyLength == 0) {
+      // Spec asks to rely on encryption dictionary's Length entry, however
+      // some PDFs don't have it. Trying to recover.
+      if (algorithm <= 3) {
+        // For 1 and 2 it's fixed to 40-bit, for 3 40-bit is a minimal value.
+        keyLength = 40;
+      } else {
+        // Trying to find default handler -- it usually has Length.
+        final cfDict = dict.get('CF');
+        final streamCryptoName = dict.get('StmF');
+        if (cfDict is Dict && streamCryptoName is Name) {
+          cfDict.suppressEncryption = true; // See comment below.
+          final handlerDict = cfDict.get(streamCryptoName.name);
+          final handlerLength =
+              handlerDict is Dict ? handlerDict.get('Length') : null;
+          keyLength =
+              handlerLength is int && handlerLength != 0 ? handlerLength : 128;
+          if ((keyLength as int) < 40) {
+            // Sometimes it's incorrect value of bits, generators specify
+            // bytes.
+            keyLength <<= 3;
+          }
+        }
+      }
+    }
+    if (keyLength is! int || keyLength < 40 || keyLength % 8 != 0) {
+      throw FormatError('invalid key length');
+    }
+
+    final ownerBytes = stringToBytes(_string(dict.get('O')));
+    final userBytes = stringToBytes(_string(dict.get('U')));
+    // prepare keys
+    final ownerPassword = _subarray(ownerBytes, 0, 32);
+    final userPassword = _subarray(userBytes, 0, 32);
+    final flags = (dict.get('P') as num?)?.toInt() ?? 0;
+    final revision = (dict.get('R') as num?)?.toInt() ?? 0;
+    // meaningful when V is 4 or 5
+    encryptMetadata = (algorithm == 4 || algorithm == 5) &&
+        dict.get('EncryptMetadata') != false;
+
+    final fileIdBytes = stringToBytes(fileId);
+    Uint8List? passwordBytes;
+    final hasPassword = password != null && password.isNotEmpty;
+    if (hasPassword) {
+      var value = password;
+      if (revision == 6) {
+        try {
+          value = _utf8StringToString(value);
+        } catch (_) {
+          warn('CipherTransformFactory: Unable to convert UTF8 encoded '
+              'password.');
+        }
+      }
+      passwordBytes = stringToBytes(value);
+    }
+
+    Uint8List? encryptionKey;
+    if (algorithm != 5) {
+      encryptionKey = _prepareKeyData(
+        fileIdBytes,
+        passwordBytes,
+        ownerPassword,
+        userPassword,
+        flags,
+        revision,
+        keyLength,
+        encryptMetadata,
+      );
+    } else {
+      final ownerValidationSalt = _subarray(ownerBytes, 32, 40);
+      final ownerKeySalt = _subarray(ownerBytes, 40, 48);
+      final uBytes = _subarray(userBytes, 0, 48);
+      final userValidationSalt = _subarray(userBytes, 32, 40);
+      final userKeySalt = _subarray(userBytes, 40, 48);
+      final ownerEncryption = stringToBytes(_string(dict.get('OE')));
+      final userEncryption = stringToBytes(_string(dict.get('UE')));
+      encryptionKey = _createEncryptionKey20(
+        revision,
+        passwordBytes,
+        ownerPassword,
+        ownerValidationSalt,
+        ownerKeySalt,
+        uBytes,
+        userPassword,
+        userValidationSalt,
+        userKeySalt,
+        ownerEncryption,
+        userEncryption,
+      );
+    }
+    if (encryptionKey == null) {
+      if (!hasPassword) {
+        throw PasswordException(
+          'No password given',
+          PasswordResponses.needPassword,
+        );
+      }
+      // Attempting use the password as an owner password
+      final decodedPassword = _decodeUserPassword(
+        passwordBytes!,
+        ownerPassword,
+        revision,
+        keyLength,
+      );
+      encryptionKey = _prepareKeyData(
+        fileIdBytes,
+        decodedPassword,
+        ownerPassword,
+        userPassword,
+        flags,
+        revision,
+        keyLength,
+        encryptMetadata,
+      );
+    }
+
+    if (encryptionKey == null) {
+      throw PasswordException(
+        'Incorrect Password',
+        PasswordResponses.incorrectPassword,
+      );
+    }
+
+    if (algorithm == 4 && encryptionKey.length < 16) {
+      // Extend key to 16 byte minimum (undocumented),
+      // fixes issue19484_1.pdf and issue19484_2.pdf.
+      this.encryptionKey = Uint8List(16)..setAll(0, encryptionKey);
+    } else {
+      this.encryptionKey = encryptionKey;
+    }
+
+    if (algorithm >= 4) {
+      final cf = dict.get('CF');
+      if (cf is Dict) {
+        // The 'CF' dictionary itself should not be encrypted, and by setting
+        // `suppressEncryption` we can prevent an infinite loop inside of
+        // `XRef_fetchUncompressed` if the dictionary contains indirect
+        // objects (fixes issue7665.pdf).
+        cf.suppressEncryption = true;
+      }
+      this.cf = cf is Dict ? cf : null;
+      final stmf = dict.get('StmF');
+      final strf = dict.get('StrF');
+      final eff = dict.get('EFF');
+      this.stmf = stmf is Name ? stmf : Name.get('Identity');
+      this.strf = strf is Name ? strf : Name.get('Identity');
+      this.eff = eff is Name ? eff : this.stmf;
+    }
+  }
+
+  static final Uint8List _defaultPasswordBytes = Uint8List.fromList(const [
+    0x28, 0xbf, 0x4e, 0x5e, 0x4e, 0x75, 0x8a, 0x41, 0x64, 0x00, 0x4e, 0x56, //
+    0xff, 0xfa, 0x01, 0x08, 0x2e, 0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80,
+    0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a,
+  ]);
+
+  final Dict dict;
+  late final String filterName;
+  late final int algorithm;
+  late final bool encryptMetadata;
+  late final Uint8List encryptionKey;
+  Dict? cf;
+  Name? stmf;
+  Name? strf;
+  Name? eff;
+
+  static String _string(Object? value) => value is String ? value : '';
+
+  /// `utf8StringToString` of pdf.js (`unescape(encodeURIComponent(str))`):
+  /// the UTF-8 bytes of [str] as a binary string. Like `encodeURIComponent`,
+  /// it rejects lone surrogates.
+  static String _utf8StringToString(String str) {
+    for (var i = 0; i < str.length; i++) {
+      final unit = str.codeUnitAt(i);
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        if (i + 1 >= str.length) throw const FormatException('URI malformed');
+        final next = str.codeUnitAt(i + 1);
+        if (next < 0xdc00 || next > 0xdfff) {
+          throw const FormatException('URI malformed');
+        }
+        i++;
+      } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+        throw const FormatException('URI malformed');
+      }
+    }
+    return String.fromCharCodes(utf8.encode(str));
+  }
+
+  static Uint8List _padded(Uint8List bytes, int length) =>
+      bytes.length >= length ? bytes : (Uint8List(length)..setAll(0, bytes));
+
+  static Uint8List _subarray(Uint8List bytes, int start, int end) {
+    final s = start.clamp(0, bytes.length);
+    final e = end.clamp(s, bytes.length);
+    return Uint8List.sublistView(bytes, s, e);
+  }
+
+  Uint8List? _createEncryptionKey20(
+    int revision,
+    Uint8List? password,
+    Uint8List ownerPassword,
+    Uint8List ownerValidationSalt,
+    Uint8List ownerKeySalt,
+    Uint8List uBytes,
+    Uint8List userPassword,
+    Uint8List userValidationSalt,
+    Uint8List userKeySalt,
+    Uint8List ownerEncryption,
+    Uint8List userEncryption,
+  ) {
+    final pwd = password != null && password.isNotEmpty
+        ? _subarray(password, 0, 127)
+        : Uint8List(0);
+    final PDFBase pdfAlgorithm = revision == 6 ? PDF20() : PDF17();
+
+    if (pdfAlgorithm.checkUserPassword(pwd, userValidationSalt, userPassword)) {
+      return pdfAlgorithm.getUserKey(pwd, userKeySalt, userEncryption);
+    } else if (pwd.isNotEmpty &&
+        pdfAlgorithm.checkOwnerPassword(
+            pwd, ownerValidationSalt, uBytes, ownerPassword)) {
+      return pdfAlgorithm.getOwnerKey(
+          pwd, ownerKeySalt, uBytes, ownerEncryption);
+    }
+
+    return null;
+  }
+
+  Uint8List? _prepareKeyData(
+    Uint8List fileId,
+    Uint8List? password,
+    Uint8List ownerPassword,
+    Uint8List userPassword,
+    int flags,
+    int revision,
+    int keyLength,
+    bool encryptMetadata,
+  ) {
+    final hashDataSize = 40 + ownerPassword.length + fileId.length;
+    final hashData = Uint8List(hashDataSize);
+    var i = 0;
+    int j, n;
+    if (password != null) {
+      n = password.length < 32 ? password.length : 32;
+      for (; i < n; ++i) {
+        hashData[i] = password[i];
+      }
+    }
+    j = 0;
+    while (i < 32) {
+      hashData[i++] = _defaultPasswordBytes[j++];
+    }
+    // as now the padded password in the hashData[0..i]
+    hashData.setAll(i, ownerPassword);
+    i += ownerPassword.length;
+    hashData[i++] = flags & 0xff;
+    hashData[i++] = (flags >> 8) & 0xff;
+    hashData[i++] = (flags >> 16) & 0xff;
+    hashData[i++] = (flags >> 24) & 0xff;
+    hashData.setAll(i, fileId);
+    i += fileId.length;
+    if (revision >= 4 && !encryptMetadata) {
+      final extended = Uint8List(hashData.length + 4)..setAll(0, hashData);
+      extended.fillRange(i, i + 4, 0xff);
+      i += 4;
+      return _finishKeyData(
+          extended, i, fileId, userPassword, revision, keyLength);
+    }
+    return _finishKeyData(
+        hashData, i, fileId, userPassword, revision, keyLength);
+  }
+
+  Uint8List? _finishKeyData(
+    Uint8List hashData,
+    int length,
+    Uint8List fileId,
+    Uint8List userPassword,
+    int revision,
+    int keyLength,
+  ) {
+    var hash = calculateMD5(hashData, 0, length);
+    final keyLengthInBytes = keyLength >> 3;
+    if (revision >= 3) {
+      for (var j = 0; j < 50; ++j) {
+        // With 256-bit keys (only reached here for wrong passwords of AES-256
+        // documents) pdf.js hashes past the 16-byte MD5 digest, where reads
+        // of the typed array yield `undefined`, i.e. zeros.
+        hash =
+            calculateMD5(_padded(hash, keyLengthInBytes), 0, keyLengthInBytes);
+      }
+    }
+    final encryptionKey =
+        Uint8List.fromList(_subarray(hash, 0, keyLengthInBytes));
+    ARCFourCipher cipher;
+    Uint8List checkData;
+
+    if (revision >= 3) {
+      var i = 0;
+      hashData.setAll(i, _defaultPasswordBytes);
+      i += 32;
+      hashData.setAll(i, fileId);
+      i += fileId.length;
+
+      cipher = ARCFourCipher(encryptionKey);
+      checkData = cipher.encryptBlock(calculateMD5(hashData, 0, i));
+      final n = encryptionKey.length;
+      final derivedKey = Uint8List(n);
+      for (var j = 1; j <= 19; ++j) {
+        for (var k = 0; k < n; ++k) {
+          derivedKey[k] = encryptionKey[k] ^ j;
+        }
+        cipher = ARCFourCipher(derivedKey);
+        checkData = cipher.encryptBlock(checkData);
+      }
+    } else {
+      cipher = ARCFourCipher(encryptionKey);
+      checkData = cipher.encryptBlock(_defaultPasswordBytes);
+    }
+    for (var k = 0; k < checkData.length; k++) {
+      if (k >= userPassword.length || userPassword[k] != checkData[k]) {
+        return null;
+      }
+    }
+    return encryptionKey;
+  }
+
+  Uint8List _decodeUserPassword(
+    Uint8List password,
+    Uint8List ownerPassword,
+    int revision,
+    int keyLength,
+  ) {
+    final hashData = Uint8List(32);
+    var i = 0;
+    final n = password.length < 32 ? password.length : 32;
+    for (; i < n; ++i) {
+      hashData[i] = password[i];
+    }
+    var j = 0;
+    while (i < 32) {
+      hashData[i++] = _defaultPasswordBytes[j++];
+    }
+    var hash = calculateMD5(hashData, 0, i);
+    final keyLengthInBytes = keyLength >> 3;
+    if (revision >= 3) {
+      for (j = 0; j < 50; ++j) {
+        hash = calculateMD5(hash, 0, hash.length);
+      }
+    }
+
+    ARCFourCipher cipher;
+    Uint8List userPassword;
+    if (revision >= 3) {
+      userPassword = ownerPassword;
+      final derivedKey = Uint8List(keyLengthInBytes);
+      for (j = 19; j >= 0; j--) {
+        for (var k = 0; k < keyLengthInBytes; ++k) {
+          // JavaScript reads `undefined` (0 once XORed) past the 16-byte MD5
+          // hash when the key is longer (AES-256 documents).
+          derivedKey[k] = (k < hash.length ? hash[k] : 0) ^ j;
+        }
+        cipher = ARCFourCipher(derivedKey);
+        userPassword = cipher.encryptBlock(userPassword);
+      }
+    } else {
+      cipher = ARCFourCipher(_subarray(hash, 0, keyLengthInBytes));
+      userPassword = cipher.encryptBlock(ownerPassword);
+    }
+    return userPassword;
+  }
+
+  Uint8List _buildObjectKey(
+    int num,
+    int gen,
+    Uint8List encryptionKey, {
+    bool isAes = false,
+  }) {
+    final n = encryptionKey.length;
+    final key = Uint8List(n + 9)..setAll(0, encryptionKey);
+    var i = n;
+    key[i++] = num & 0xff;
+    key[i++] = (num >> 8) & 0xff;
+    key[i++] = (num >> 16) & 0xff;
+    key[i++] = gen & 0xff;
+    key[i++] = (gen >> 8) & 0xff;
+    if (isAes) {
+      key[i++] = 0x73;
+      key[i++] = 0x41;
+      key[i++] = 0x6c;
+      key[i++] = 0x54;
+    }
+    final hash = calculateMD5(key, 0, i);
+    final length = n + 5 < 16 ? n + 5 : 16;
+    return Uint8List.fromList(Uint8List.sublistView(hash, 0, length));
+  }
+
+  _CipherConstructor _buildCipherConstructor(
+    Dict? cf,
+    Object? name,
+    int num,
+    int gen,
+    Uint8List key,
+  ) {
+    if (name is! Name) {
+      throw FormatError('Invalid crypt filter name.');
+    }
+    final cryptFilter = cf?.get(name.name);
+    final cfm = cryptFilter is Dict ? cryptFilter.get('CFM') : null;
+
+    if (cfm is! Name || cfm.name == 'None') {
+      return NullCipher.new;
+    }
+    if (cfm.name == 'V2') {
+      return () => ARCFourCipher(_buildObjectKey(num, gen, key));
+    }
+    if (cfm.name == 'AESV2') {
+      return () => AES128Cipher(_buildObjectKey(num, gen, key, isAes: true));
+    }
+    if (cfm.name == 'AESV3') {
+      return () => AES256Cipher(key);
+    }
+    throw FormatError('Unknown crypto method');
+  }
+
+  CipherTransform createCipherTransform(int num, int gen) {
+    if (algorithm == 4 || algorithm == 5) {
+      return CipherTransform(
+        _buildCipherConstructor(cf, strf, num, gen, encryptionKey),
+        _buildCipherConstructor(cf, stmf, num, gen, encryptionKey),
+      );
+    }
+    // algorithms 1 and 2
+    final key = _buildObjectKey(num, gen, encryptionKey);
+    ARCFourCipher cipherConstructor() => ARCFourCipher(key);
+    return CipherTransform(cipherConstructor, cipherConstructor);
   }
 }

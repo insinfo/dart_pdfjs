@@ -2,89 +2,60 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## 1.0.0 - 2026-11-28
 
-### Added
+First public release of the pure Dart port of Mozilla PDF.js, published as
+`dart_pdfjs` (the `pdfjs` name on pub.dev belongs to an unrelated package of
+JavaScript bindings).
 
-- GitHub Actions CI for static analysis, VM tests, and Chrome tests.
-- Safe PowerShell test runner that removes generated Dart test artifacts.
-- Project README, license, package metadata, and porting roadmap.
-- DOM canvas, SVG, binary-data factory, text-layer image, and text-layer
-  rendering implementations and tests.
-- Touch gesture management with pinch thresholds, stable touch ordering,
-  callback lifecycle, DOM listener cleanup, and browser coverage.
-- Non-streaming network transport with complete-document reads, byte ranges,
-  progress reporting, cancellation, and response metadata.
-- Reference-derived XMP metadata coverage for scalar values, RDF collections,
-  malformed input repair, raw data, and entity-expansion safety.
-- PostScript Type 4 AST, parser, safe stack interpreter, expression-tree
-  conversion, constant simplification, and reference-derived operator tests.
-- Reference cryptographic vectors for MD5, SHA-2, RC4, AES, and PDF 1.7/2.0
-  password validation and key derivation, plus explicit cipher key validation.
-- Annotation factory and data models for markup, links, popups, text, geometry,
-  ink, attachments, and AcroForm text/button/choice/signature widgets.
-- Annotation geometry, border, color, visibility, field hierarchy, option,
-  serialization, and subtype coverage derived from PDF.js tests.
-- Structure-tree RoleMap resolution with cycle/depth protection and exhaustive
-  child-position, alias, malformed-map, and structure-kind coverage.
-- Native JPEG pipeline covering sequential/progressive DCT, Huffman and
-  arithmetic entropy coding, lossless scans, sampling, IDCT and color output.
-- JPEG probing, frame/process validation, arithmetic-state tests, and a bridge
-  from the existing PDF `JpegStream` API with RGB/RGBA resizing.
-- Complete Compact Font Format reader for headers, INDEX and DICT data,
-  private dictionaries, charsets, encodings, FDSelect tables, Type 2
-  charstrings, subroutines, widths, SEAC analysis, and CID font dictionaries.
-- Reference-derived CFF parsing, malformed-input, compiler round-trip, charset,
-  encoding, FDSelect, and Type 2 charstring tests.
-- Public `getDocument` browser API with loading tasks, document/page proxies,
-  viewport creation, rendering tasks, cancellation, cleanup, byte and URL
-  loading, and a public `package:pdfjs/pdfjs.dart` entry point.
-- Canvas 2D renderer for graphics state, transforms, paths, clipping, colors,
-  text, blend modes, and RGB/RGBA/grayscale images.
-- Functional content-stream evaluator producing operator lists for basic
-  graphics, text, fonts, ExtGState, Form/Image XObjects, and inline images.
-- End-to-end browser coverage that parses and paints a real one-page PDF and
-  verifies the rendered Canvas pixels.
-- Font translation for simple Type1/TrueType fonts and basic Type0 fonts,
-  including standard encodings, Differences, widths, descriptors, embedded
-  font streams, ToUnicode `bfchar`/`bfrange`, and display-ready glyph records.
-- Image XObject and inline-image decoding through `PDFImage`, producing RGBA
-  payloads for RGB, grayscale, CMYK, Decode arrays, SMask, color-key masks,
-  and one-bit image masks.
-- End-to-end browser coverage for parsing, decoding, and painting an embedded
-  Image XObject from a real PDF.
-- Canvas transparency groups with isolated off-screen compositing, alpha,
-  blend modes, nested groups, annotation clipping, image-mask and image-repeat
-  operators, and fill/stroke/invisible text rendering modes.
-- Browser annotation layer for links, notes, popups, markup geometry, file
-  attachments, and text/button/choice widgets synchronized with
-  `AnnotationStorage`.
-- Local worker document protocol with setup/factory injection, recovery/XFA
-  loading, page/catalog/document actions, operator/text streaming entrypoints,
-  task tracking, cleanup, and idempotent termination.
-- CID font translation with embedded/Identity/application-supplied CMaps,
-  multibyte code spaces, `CIDToGIDMap`, `CIDSystemInfo`, horizontal `W`/`DW`
-  and vertical `W2`/`DW2` metrics.
-- Public `PDFDataRangeTransport` and asynchronous transport stream with queued
-  progressive events, headers/progress, exact range readers, cancellation,
-  abort, and initial-data accounting.
-- Canvas axial/radial shadings, tiling patterns, Pattern color operators, and
-  Alpha/Luminosity soft masks with backdrop and transfer-map support.
+### Library
 
-### Changed
+- `package:dart_pdfjs/pdfjs.dart`: the PDF.js display API (`getDocument`,
+  `PDFDocumentProxy`, `PDFPageProxy`, `RenderTask`, `PDFWorker`,
+  `GlobalWorkerOptions`, `PDFDataRangeTransport`, `AnnotationStorage`,
+  `OptionalContentConfig`, `Metadata`, viewport and utility helpers, and the
+  public constants), usable in browsers and on the Dart VM.
+- `package:dart_pdfjs/pdfjs_web.dart`: the browser layers (`AnnotationLayer`,
+  `TextLayer`, `XfaLayer`, `DrawLayer`) and the annotation editor
+  (`AnnotationEditorUIManager`, `AnnotationEditorLayer`, free text, ink,
+  highlight, stamp and signature editors).
+- `package:dart_pdfjs/pdf_worker.dart`: `runPdfWorker()`, the entry point of
+  the PDF Web Worker; without a worker script the same protocol runs on the
+  main thread.
+- Parsing of every PDF filter, object and cross-reference streams, recovery of
+  broken documents, and encrypted documents (RC4, AES-128 and AES-256, user
+  and owner passwords, `onPassword` prompts).
+- Font translation for Type1, CFF, TrueType/OpenType (with repair), Type3 and
+  CID fonts, built-in CMaps and standard font data (`cMapUrl`,
+  `standardFontDataUrl`), and text-content extraction.
+- Canvas 2D rendering with embedded fonts, patterns and shadings, images and
+  masks, transparency groups, soft masks, blend modes, optional content and
+  high-contrast page colors.
+- Annotations and AcroForm fields (appearance generation), XFA forms, the
+  structure tree, document outline, destinations, page labels, attachments,
+  permissions and metadata.
+- Saving: form values and new annotations with incremental updates
+  (`saveDocument`), and page extraction/merging (`extractPages`).
+- Acrobat scripting object model (`Doc`, `Field`, `App`, `Event`, `AForm`,
+  `Util`, ...) with a pluggable script evaluator.
+- Unicode normalization (`toNFC`, `toNFD`, `toNFKC`, `toNFKD`), used for form
+  values, extracted text and search, implemented in pure Dart (Unicode 17).
+- A pure Dart baseline JPEG encoder for the images of new stamp annotations.
+- `RenderTask.onContinue` for incremental, prioritized rendering.
+- ICC color management (a pure Dart port of qcms), WebAssembly PostScript
+  functions and PDFium JBIG2/CCITT decoders (`wasmUrl`, `useWasm`), WebGPU
+  mesh shadings (`enableWebGPU`), and the pdfBug tools (operation recording,
+  stepper, stats; `pdfBug`, `recordOperations`).
 
-- Expanded the pure Dart PDF.js port across shared, core, XFA, and display
-  modules.
-- Added lifecycle cleanup for bitmap resources held by `PDFObjects`.
-- Added HTTP fetch streaming, range requests, cancellation, progress reporting,
-  response metadata, and network-backend selection.
-- Added the DOM text-layer rendering pipeline, including marked content,
-  geometry, font layout, scaling, rotation updates, and cancellation.
-- Increased coverage to 973 VM tests and 101 Chrome tests.
+### Example viewer
 
-## [1.0.0] - 2026-09-14
+- `example/` contains the PDF.js viewer application ported to Dart: toolbars,
+  sidebar (thumbnails, outline, attachments, layers), find bar, history,
+  presentation mode, printing, document properties, password prompt, page
+  organizer, annotation editing tools, and the comment, signature and
+  alt-text managers.
 
-- Initial development version of the PDF.js-to-Dart port.
+### Not ported
 
-[Unreleased]: https://github.com/insinfo/dart_pdfjs/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/insinfo/dart_pdfjs/releases/tag/v1.0.0
+- Node.js-specific code and the Firefox, Chrome-extension and GeckoView
+  integrations.

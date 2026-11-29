@@ -3,14 +3,15 @@
 @TestOn('browser')
 library;
 
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/operator_list.dart';
-import 'package:pdfjs/src/display/api.dart';
-import 'package:pdfjs/src/display/display_utils.dart';
-import 'package:pdfjs/src/shared/util.dart';
+import 'package:dart_pdfjs/src/core/operator_list.dart';
+import 'package:dart_pdfjs/src/display/api.dart';
+import 'package:dart_pdfjs/src/display/display_utils.dart';
+import 'package:dart_pdfjs/src/shared/util.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -122,9 +123,20 @@ void main() {
     );
     final renderer = CanvasPageRenderer(context);
     final operatorList = OperatorList()
-      ..addOp(OPS.setFillRGBColor, [255, 0, 0])
-      ..addOp(OPS.rectangle, [1, 1, 4, 4])
-      ..addOp(OPS.fill, const []);
+      ..addOp(OPS.setFillRGBColor, ['#ff0000'])
+      ..addOp(OPS.constructPath, [
+        OPS.fill,
+        [
+          Float32List.fromList(<num>[
+            DrawOPS.moveTo, 1, 1, //
+            DrawOPS.lineTo, 5, 1, //
+            DrawOPS.lineTo, 5, 5, //
+            DrawOPS.lineTo, 1, 5, //
+            DrawOPS.closePath,
+          ].map((v) => v.toDouble()).toList()),
+        ],
+        Float32List.fromList([1, 1, 5, 5]),
+      ]);
 
     renderer.render(
       operatorList,
@@ -142,6 +154,50 @@ void main() {
     expect(pixel[3], 255);
   });
 
+  test('pauses rendering until onContinue resumes it', () async {
+    final document = await getDocument(_paintedPdf()).promise;
+    final page = await document.getPage(1);
+    final viewport = page.getViewport(scale: 2);
+    final canvas = web.document.createElement('canvas') as web.HTMLCanvasElement
+      ..width = viewport.width.ceil()
+      ..height = viewport.height.ceil();
+    final context = canvas.getContext('2d') as web.CanvasRenderingContext2D;
+
+    final task = page.render(RenderParameters(
+      canvasContext: context,
+      viewport: viewport,
+    ));
+    void Function()? pending;
+    var calls = 0;
+    task.onContinue = (cont) {
+      calls++;
+      pending = cont;
+    };
+    var finished = false;
+    unawaited(task.promise.then((_) => finished = true));
+
+    // The rendering waits for the viewer to call `cont`.
+    for (var i = 0; i < 20 && pending == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(calls, greaterThan(0));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(finished, isFalse);
+    // Only the white background is drawn so far (the square is red).
+    expect(context.getImageData(40, 40, 1, 1).data.toDart[1], 255);
+
+    // Resume every pause until the page is done.
+    while (!finished) {
+      final cont = pending;
+      pending = null;
+      cont?.call();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    final painted = context.getImageData(40, 40, 1, 1).data.toDart;
+    expect(painted.take(4).toList(), [255, 0, 0, 255]);
+    await document.destroy();
+  });
+
   test('loads and renders a real one-page PDF end to end', () async {
     final document = await getDocument(_paintedPdf()).promise;
     final page = await document.getPage(1);
@@ -156,9 +212,10 @@ void main() {
         operatorList.fnArray,
         containsAllInOrder([
           OPS.setFillRGBColor,
-          OPS.rectangle,
-          OPS.fill,
+          OPS.constructPath,
         ]));
+    final pathIndex = operatorList.fnArray.indexOf(OPS.constructPath);
+    expect(operatorList.argsArray[pathIndex][0], OPS.fill);
 
     final task = page.render(RenderParameters(
       canvasContext: context,
@@ -193,10 +250,12 @@ void main() {
     final operatorList = await page.getOperatorList();
     expect(operatorList.fnArray, contains(OPS.paintImageXObject));
     final imageIndex = operatorList.fnArray.indexOf(OPS.paintImageXObject);
-    final payload = operatorList.argsArray[imageIndex][0] as Map;
+    // The image data is sent separately; the operator references it by id.
+    final objId = operatorList.argsArray[imageIndex][0] as String;
+    final payload = await page.objs.getAsync(objId) as Map;
     expect(payload['width'], 2);
     expect(payload['height'], 2);
-    expect(payload['kind'], ImageKind.rgba32bpp);
+    expect(payload['kind'], ImageKind.rgb24bpp);
 
     await page
         .render(RenderParameters(

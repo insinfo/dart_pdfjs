@@ -2,7 +2,7 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'package:test/test.dart';
-import 'package:pdfjs/src/display/display_utils.dart';
+import 'package:dart_pdfjs/src/display/display_utils.dart';
 
 void main() {
   group('display_utils', () {

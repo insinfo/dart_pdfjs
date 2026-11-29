@@ -339,8 +339,8 @@ List<Uint8List> decodeBitmap(
   int height,
   int templateIndex,
   bool prediction,
-  dynamic skip,
-  dynamic at,
+  List<Uint8List>? skip,
+  List<_TemplatePoint>? at,
   DecodingContext decodingContext,
 ) {
   if (mmr) {
@@ -349,7 +349,7 @@ List<Uint8List> decodeBitmap(
     return decodeMMRBitmap(input, width, height, false);
   }
 
-  final atList = at is List ? at.cast<_TemplatePoint>() : <_TemplatePoint>[];
+  final atList = at ?? const <_TemplatePoint>[];
   if (templateIndex == 0 &&
       skip == null &&
       !prediction &&
@@ -474,14 +474,12 @@ List<Uint8List> decodeRefinement(
     int offsetX,
     int offsetY,
     bool prediction,
-    dynamic at,
+    List<_TemplatePoint>? at,
     DecodingContext decodingContext) {
-  final atList = at is List ? at.cast<_TemplatePoint>() : <_TemplatePoint>[];
-
   final codingTemplate =
       List<_TemplatePoint>.from(refinementTemplates[templateIndex].coding);
   if (templateIndex == 0) {
-    codingTemplate.add(atList[0]);
+    codingTemplate.add(at![0]);
   }
   final codingTemplateLength = codingTemplate.length;
   final codingTemplateX = Int32List(codingTemplateLength);
@@ -494,7 +492,7 @@ List<Uint8List> decodeRefinement(
   final referenceTemplate =
       List<_TemplatePoint>.from(refinementTemplates[templateIndex].reference);
   if (templateIndex == 0) {
-    referenceTemplate.add(atList[1]);
+    referenceTemplate.add(at![1]);
   }
   final referenceTemplateLength = referenceTemplate.length;
   final referenceTemplateX = Int32List(referenceTemplateLength);
@@ -555,19 +553,19 @@ List<Uint8List> decodeRefinement(
 }
 
 // 6.5.5 Decoding the symbol dictionary
-List<dynamic> decodeSymbolDictionary(
+List<List<Uint8List>> decodeSymbolDictionary(
     bool huffman,
     bool refinement,
-    List<dynamic> symbols,
+    List<List<Uint8List>> symbols,
     int numberOfNewSymbols,
     int numberOfExportedSymbols,
-    dynamic huffmanTables,
+    SymbolDictionaryHuffmanTables? huffmanTables,
     int templateIndex,
-    dynamic at,
+    List<_TemplatePoint>? at,
     int refinementTemplateIndex,
-    dynamic refinementAt,
+    List<_TemplatePoint>? refinementAt,
     DecodingContext decodingContext,
-    dynamic huffmanInput) {
+    Reader? huffmanInput) {
   if (huffman && refinement) {
     throw Jbig2Error('symbol refinement with Huffman is not supported');
   }
@@ -583,7 +581,7 @@ List<dynamic> decodeSymbolDictionary(
 
   final decoder = decodingContext.decoder;
   final contextCache = decodingContext.contextCache;
-  dynamic tableB1;
+  HuffmanTable? tableB1;
   final symbolWidths = <int>[];
   if (huffman) {
     tableB1 = getStandardTable(1);
@@ -594,7 +592,11 @@ List<dynamic> decodeSymbolDictionary(
 
   while (newSymbols.length < numberOfNewSymbols) {
     final deltaHeight = huffman
-        ? huffmanTables.tableDeltaHeight.decode(huffmanInput) as int
+        ? _requireInteger(
+            huffmanTables!.tableDeltaHeight.decode(huffmanInput!),
+            'DH',
+            allowOob: true,
+          )
         : _requireInteger(
             decodeInteger(contextCache, 'IADH', decoder),
             'IADH',
@@ -604,8 +606,8 @@ List<dynamic> decodeSymbolDictionary(
     var totalWidth = 0;
     final firstSymbol = huffman ? symbolWidths.length : 0;
     while (true) {
-      final int? deltaWidth = huffman
-          ? huffmanTables.tableDeltaWidth.decode(huffmanInput) as int?
+      final deltaWidth = huffman
+          ? huffmanTables!.tableDeltaWidth.decode(huffmanInput!)
           : decodeInteger(contextCache, 'IADW', decoder);
       if (deltaWidth == null) {
         break;
@@ -628,13 +630,14 @@ List<dynamic> decodeSymbolDictionary(
             0,
             numberOfInstances,
             1,
-            <dynamic>[...symbols, ...newSymbols],
+            [...symbols, ...newSymbols],
             symbolCodeLength,
             0,
             0,
             1,
             0,
-            huffmanTables,
+            // Huffman refinement/aggregation is rejected above.
+            null,
             refinementTemplateIndex,
             refinementAt,
             decodingContext,
@@ -652,7 +655,7 @@ List<dynamic> decodeSymbolDictionary(
             'IARDY',
           );
           final symbol = symbolId < symbols.length
-              ? symbols[symbolId] as List<Uint8List>
+              ? symbols[symbolId]
               : newSymbols[symbolId - symbols.length];
           bitmap = decodeRefinement(
             currentWidth,
@@ -685,20 +688,25 @@ List<dynamic> decodeSymbolDictionary(
     }
 
     if (huffman && !refinement) {
-      final bitmapSize = huffmanTables.tableBitmapSize.decode(huffmanInput);
-      huffmanInput.byteAlign();
+      final reader = huffmanInput!;
+      final bitmapSize = _requireInteger(
+        huffmanTables!.tableBitmapSize.decode(reader),
+        'BMSIZE',
+        allowOob: true,
+      );
+      reader.byteAlign();
       List<Uint8List> collectiveBitmap;
       if (bitmapSize == 0) {
         collectiveBitmap =
-            readUncompressedBitmap(huffmanInput, totalWidth, currentHeight);
+            readUncompressedBitmap(reader, totalWidth, currentHeight);
       } else {
-        final originalEnd = huffmanInput.end;
-        final bitmapEnd = huffmanInput.position + bitmapSize as int;
-        huffmanInput.end = bitmapEnd;
+        final originalEnd = reader.end;
+        final bitmapEnd = reader.position + bitmapSize;
+        reader.end = bitmapEnd;
         collectiveBitmap =
-            decodeMMRBitmap(huffmanInput, totalWidth, currentHeight, false);
-        huffmanInput.end = originalEnd;
-        huffmanInput.position = bitmapEnd;
+            decodeMMRBitmap(reader, totalWidth, currentHeight, false);
+        reader.end = originalEnd;
+        reader.position = bitmapEnd;
       }
 
       final numberOfSymbolsDecoded = symbolWidths.length;
@@ -730,7 +738,11 @@ List<dynamic> decodeSymbolDictionary(
   final totalSymbolsLength = symbols.length + numberOfNewSymbols;
   while (flags.length < totalSymbolsLength) {
     var runLength = huffman
-        ? tableB1.decode(huffmanInput) as int
+        ? _requireInteger(
+            tableB1!.decode(huffmanInput!),
+            'EXRUNLENGTH',
+            allowOob: true,
+          )
         : _requireInteger(
             decodeInteger(contextCache, 'IAEX', decoder),
             'IAEX',
@@ -744,7 +756,7 @@ List<dynamic> decodeSymbolDictionary(
   var i = 0;
   for (; i < symbols.length; i++) {
     if (flags[i]) {
-      exportedSymbols.add(symbols[i] as List<Uint8List>);
+      exportedSymbols.add(symbols[i]);
     }
   }
   for (var j = 0; j < numberOfNewSymbols; i++, j++) {
@@ -764,18 +776,18 @@ List<Uint8List> decodeTextRegion(
     int defaultPixelValue,
     int numberOfSymbolInstances,
     int stripSize,
-    List<dynamic> inputSymbols,
+    List<List<Uint8List>> inputSymbols,
     int symbolCodeLength,
     int transposed,
     int dsOffset,
     int referenceCorner,
     int combinationOperator,
-    dynamic huffmanTables,
+    TextRegionHuffmanTables? huffmanTables,
     int refinementTemplateIndex,
-    dynamic refinementAt,
+    List<_TemplatePoint>? refinementAt,
     DecodingContext decodingContext,
     int logStripSize,
-    dynamic huffmanInput) {
+    Reader? huffmanInput) {
   if (huffman && refinement) {
     throw Jbig2Error('refinement with Huffman is not supported');
   }
@@ -793,7 +805,11 @@ List<Uint8List> decodeTextRegion(
   final contextCache = decodingContext.contextCache;
 
   var stripT = huffman
-      ? -(huffmanTables.tableDeltaT.decode(huffmanInput) as int)
+      ? -_requireInteger(
+          huffmanTables!.tableDeltaT.decode(huffmanInput!),
+          'DT',
+          allowOob: true,
+        )
       : -_requireInteger(
           decodeInteger(contextCache, 'IADT', decoder),
           'IADT',
@@ -802,7 +818,11 @@ List<Uint8List> decodeTextRegion(
   var i = 0;
   while (i < numberOfSymbolInstances) {
     final deltaT = huffman
-        ? huffmanTables.tableDeltaT.decode(huffmanInput) as int
+        ? _requireInteger(
+            huffmanTables!.tableDeltaT.decode(huffmanInput!),
+            'DT',
+            allowOob: true,
+          )
         : _requireInteger(
             decodeInteger(contextCache, 'IADT', decoder),
             'IADT',
@@ -810,7 +830,11 @@ List<Uint8List> decodeTextRegion(
     stripT += deltaT;
 
     final deltaFirstS = huffman
-        ? huffmanTables.tableFirstS.decode(huffmanInput) as int
+        ? _requireInteger(
+            huffmanTables!.tableFirstS.decode(huffmanInput!),
+            'FS',
+            allowOob: true,
+          )
         : _requireInteger(
             decodeInteger(contextCache, 'IAFS', decoder),
             'IAFS',
@@ -822,7 +846,7 @@ List<Uint8List> decodeTextRegion(
       var currentT = 0;
       if (stripSize > 1) {
         currentT = huffman
-            ? huffmanInput.readBits(logStripSize) as int
+            ? huffmanInput!.readBits(logStripSize)
             : _requireInteger(
                 decodeInteger(contextCache, 'IAIT', decoder),
                 'IAIT',
@@ -830,18 +854,22 @@ List<Uint8List> decodeTextRegion(
       }
       final t = stripSize * stripT + currentT;
       final symbolId = huffman
-          ? huffmanTables.symbolIDTable.decode(huffmanInput) as int
+          ? _requireInteger(
+              huffmanTables!.symbolIDTable.decode(huffmanInput!),
+              'symbol ID',
+              allowOob: true,
+            )
           : decodeIAID(contextCache, decoder, symbolCodeLength);
       final applyRefinement = refinement &&
           (huffman
-              ? huffmanInput.readBit() != 0
+              ? huffmanInput!.readBit() != 0
               : _requireInteger(
                     decodeInteger(contextCache, 'IARI', decoder),
                     'IARI',
                   ) !=
                   0);
 
-      var symbolBitmap = inputSymbols[symbolId] as List<Uint8List>;
+      var symbolBitmap = inputSymbols[symbolId];
       var symbolWidth = symbolBitmap[0].length;
       var symbolHeight = symbolBitmap.length;
       if (applyRefinement) {
@@ -910,8 +938,14 @@ List<Uint8List> decodeTextRegion(
               case 0:
                 row[targetX] |= symbolRow[t2];
                 break;
+              case 1: // AND
+                row[targetX] &= symbolRow[t2];
+                break;
               case 2:
                 row[targetX] ^= symbolRow[t2];
+                break;
+              case 3: // XNOR
+                row[targetX] = 1 ^ row[targetX] ^ symbolRow[t2];
                 break;
               default:
                 throw Jbig2Error(
@@ -937,8 +971,14 @@ List<Uint8List> decodeTextRegion(
               case 0:
                 row[targetX] |= symbolRow[s2];
                 break;
+              case 1: // AND
+                row[targetX] &= symbolRow[s2];
+                break;
               case 2:
                 row[targetX] ^= symbolRow[s2];
+                break;
+              case 3: // XNOR
+                row[targetX] = 1 ^ row[targetX] ^ symbolRow[s2];
                 break;
               default:
                 throw Jbig2Error(
@@ -951,7 +991,7 @@ List<Uint8List> decodeTextRegion(
 
       i++;
       final deltaS = huffman
-          ? huffmanTables.tableDeltaS.decode(huffmanInput) as int?
+          ? huffmanTables!.tableDeltaS.decode(huffmanInput!)
           : decodeInteger(contextCache, 'IADS', decoder);
       if (deltaS == null) {
         break;
@@ -1089,7 +1129,7 @@ List<Uint8List> decodeHalftoneRegion(
 
   for (var i = bitsPerValue - 1; i >= 0; i--) {
     grayScaleBitPlanes[i] = mmr
-        ? decodeMMRBitmap(mmrInput, gridWidth, gridHeight, true)
+        ? decodeMMRBitmap(mmrInput!, gridWidth, gridHeight, true)
         : decodeBitmap(
             false,
             gridWidth,
@@ -1227,6 +1267,20 @@ class _GenericRegion {
 
   final RegionSegmentInformation info;
   final bool mmr;
+  final int template;
+  final bool prediction;
+  final List<_TemplatePoint>? at;
+}
+
+class _RefinementRegion {
+  _RefinementRegion({
+    required this.info,
+    required this.template,
+    required this.prediction,
+    this.at,
+  });
+
+  final RegionSegmentInformation info;
   final int template;
   final bool prediction;
   final List<_TemplatePoint>? at;
@@ -1370,6 +1424,13 @@ int _uint32(Uint8List data, int offset) {
           (data[offset + 2] << 8) |
           data[offset + 3]) &
       0xffffffff;
+}
+
+/// `view.getUint32(offset) & 0xffffffff`: the bitwise operation makes the
+/// value a signed 32-bit integer in JavaScript.
+int _int32(Uint8List data, int offset) {
+  final value = _uint32(data, offset);
+  return value >= 0x80000000 ? value - 0x100000000 : value;
 }
 
 int _int8(Uint8List data, int offset) {
@@ -1689,8 +1750,8 @@ void processSegment(Segment segment, SimpleSegmentVisitor visitor) {
         defaultPixelValue: (halftoneRegionFlags >> 7) & 1,
         gridWidth: _uint32(data, position),
         gridHeight: _uint32(data, position + 4),
-        gridOffsetX: _uint32(data, position + 8),
-        gridOffsetY: _uint32(data, position + 12),
+        gridOffsetX: _int32(data, position + 8),
+        gridOffsetY: _int32(data, position + 12),
         gridVectorX: _uint16(data, position + 16),
         gridVectorY: _uint16(data, position + 18),
       );
@@ -1703,6 +1764,7 @@ void processSegment(Segment segment, SimpleSegmentVisitor visitor) {
         segment.end,
       );
       break;
+    case 36: // IntermediateGenericRegion, not supported by pdf.js
     case 38:
     case 39:
       final info = readRegionSegmentInformation(data, position);
@@ -1721,18 +1783,72 @@ void processSegment(Segment segment, SimpleSegmentVisitor visitor) {
           position += 2;
         }
       }
-      visitor.onImmediateGenericRegion(
-        _GenericRegion(
-          info: info,
-          mmr: mmr,
-          template: template,
-          prediction: prediction,
-          at: at,
-        ),
-        data,
-        position,
-        segment.end,
+      final genericRegion = _GenericRegion(
+        info: info,
+        mmr: mmr,
+        template: template,
+        prediction: prediction,
+        at: at,
       );
+      if (header.type == 36) {
+        visitor.onIntermediateGenericRegion(
+          genericRegion,
+          header.number,
+          data,
+          position,
+          segment.end,
+        );
+      } else {
+        visitor.onImmediateGenericRegion(
+          genericRegion,
+          data,
+          position,
+          segment.end,
+        );
+      }
+      break;
+    // 7.4.7 Generic refinement region segment syntax, not supported by
+    // pdf.js.
+    case 40: // IntermediateGenericRefinementRegion
+    case 42: // ImmediateGenericRefinementRegion
+    case 43: // ImmediateLosslessGenericRefinementRegion
+      final info = readRegionSegmentInformation(data, position);
+      position += regionSegmentInformationFieldLength;
+      final flags = data[position++];
+      final template = flags & 1;
+      List<_TemplatePoint>? at;
+      if (template == 0) {
+        at = <_TemplatePoint>[];
+        for (var i = 0; i < 2; i++) {
+          at.add(
+              _TemplatePoint(_int8(data, position), _int8(data, position + 1)));
+          position += 2;
+        }
+      }
+      final refinementRegion = _RefinementRegion(
+        info: info,
+        template: template,
+        prediction: (flags & 2) != 0,
+        at: at,
+      );
+      if (header.type == 40) {
+        visitor.onIntermediateGenericRefinementRegion(
+          refinementRegion,
+          header.number,
+          header.referredTo,
+          data,
+          position,
+          segment.end,
+        );
+      } else {
+        visitor.onImmediateGenericRefinementRegion(
+          refinementRegion,
+          header.referredTo,
+          data,
+          position,
+          segment.end,
+        );
+      }
       break;
     case 48:
       final height = _uint32(data, position + 4);
@@ -1781,7 +1897,9 @@ class Reader implements CCITTFaxDecoderSource {
 
   final Uint8List data;
   final int start;
-  final int end;
+  // Not final: the MMR collective bitmaps of the Huffman-coded symbol
+  // dictionaries temporarily restrict the reader (6.5.9).
+  int end;
   int position;
   int shift;
   int currentByte = 0;
@@ -1820,7 +1938,7 @@ class Reader implements CCITTFaxDecoderSource {
 }
 
 class HuffmanLine {
-  HuffmanLine(List<dynamic> lineData)
+  HuffmanLine(List<Object> lineData)
       : isOOB = lineData.length == 2,
         rangeLow = lineData.length == 2 ? 0 : lineData[0] as int,
         prefixLength =
@@ -1931,7 +2049,7 @@ class HuffmanTable {
 
 final Map<int, HuffmanTable> _standardTablesCache = {};
 
-List<List<dynamic>> _standardTableLines(int number) {
+List<List<Object>> _standardTableLines(int number) {
   switch (number) {
     case 1:
       return [
@@ -2180,8 +2298,8 @@ HuffmanTable getStandardTable(int number) {
 
 HuffmanTable decodeTablesSegment(Uint8List data, int start, int end) {
   final flags = data[start];
-  final lowestValue = _uint32(data, start + 1);
-  final highestValue = _uint32(data, start + 5);
+  final lowestValue = _int32(data, start + 1);
+  final highestValue = _int32(data, start + 5);
   final reader = Reader(data, start + 9, end);
 
   final prefixSizeBits = ((flags >> 1) & 7) + 1;
@@ -2256,8 +2374,12 @@ class SymbolDictionaryHuffmanTables {
   final HuffmanTable tableAggregateInstances;
 }
 
-dynamic getTextRegionHuffmanTables(dynamic textRegion, dynamic referredTo,
-    dynamic customTables, int numberOfSymbols, Reader reader) {
+TextRegionHuffmanTables getTextRegionHuffmanTables(
+    _TextRegion textRegion,
+    List<int> referredTo,
+    Map<int, HuffmanTable> customTables,
+    int numberOfSymbols,
+    Reader reader) {
   final codes = <HuffmanLine>[];
   for (var i = 0; i <= 34; i++) {
     final codeLength = reader.readBits(4);
@@ -2304,8 +2426,8 @@ dynamic getTextRegionHuffmanTables(dynamic textRegion, dynamic referredTo,
   reader.byteAlign();
   final symbolIDTable = HuffmanTable(codes, false);
 
-  final referredSegments = (referredTo as List).cast<int>();
-  final tables = (customTables as Map).cast<int, HuffmanTable>();
+  final referredSegments = referredTo;
+  final tables = customTables;
   var customIndex = 0;
 
   late final HuffmanTable tableFirstS;
@@ -2352,7 +2474,7 @@ dynamic getTextRegionHuffmanTables(dynamic textRegion, dynamic referredTo,
       throw Jbig2Error('invalid Huffman DT selector');
   }
 
-  if (textRegion.refinement == true) {
+  if (textRegion.refinement) {
     throw Jbig2Error('refinement with Huffman is not supported');
   }
 
@@ -2364,10 +2486,12 @@ dynamic getTextRegionHuffmanTables(dynamic textRegion, dynamic referredTo,
   );
 }
 
-dynamic getSymbolDictionaryHuffmanTables(
-    dynamic dictionary, dynamic referredTo, dynamic customTables) {
-  final referredSegments = (referredTo as List).cast<int>();
-  final tables = (customTables as Map).cast<int, HuffmanTable>();
+SymbolDictionaryHuffmanTables getSymbolDictionaryHuffmanTables(
+    _SymbolDictionary dictionary,
+    List<int> referredTo,
+    Map<int, HuffmanTable> customTables) {
+  final referredSegments = referredTo;
+  final tables = customTables;
   var customIndex = 0;
 
   late final HuffmanTable tableDeltaHeight;
@@ -2399,7 +2523,7 @@ dynamic getSymbolDictionaryHuffmanTables(
   }
 
   final HuffmanTable tableBitmapSize;
-  if (dictionary.bitmapSizeSelector == true) {
+  if (dictionary.bitmapSizeSelector) {
     tableBitmapSize =
         getCustomHuffmanTable(customIndex++, referredSegments, tables);
   } else {
@@ -2407,7 +2531,7 @@ dynamic getSymbolDictionaryHuffmanTables(
   }
 
   final HuffmanTable tableAggregateInstances;
-  if (dictionary.aggregationInstancesSelector == true) {
+  if (dictionary.aggregationInstancesSelector) {
     tableAggregateInstances =
         getCustomHuffmanTable(customIndex, referredSegments, tables);
   } else {
@@ -2436,10 +2560,7 @@ List<Uint8List> readUncompressedBitmap(Reader reader, int width, int height) {
 }
 
 List<Uint8List> decodeMMRBitmap(
-    dynamic input, int width, int height, bool endOfBlock) {
-  if (input is! CCITTFaxDecoderSource) {
-    throw Jbig2Error('invalid MMR input source');
-  }
+    CCITTFaxDecoderSource input, int width, int height, bool endOfBlock) {
   final decoder = CCITTFaxDecoder(
     input,
     CCITTFaxDecoderOptions(
@@ -2499,8 +2620,11 @@ Uint8List parseJbig2Chunks(List<Map<String, dynamic>> chunks) {
 class SimpleSegmentVisitor {
   PageInformation? currentPageInfo;
   final Map<int, HuffmanTable> customTables = {};
-  final Map<int, List<dynamic>> symbols = {};
+  final Map<int, List<List<Uint8List>>> symbols = {};
   final Map<int, List<List<Uint8List>>> patterns = {};
+
+  /// The bitmaps of the intermediate region segments.
+  final Map<int, List<Uint8List>> regionBitmaps = {};
   Uint8List buffer = Uint8List(0);
 
   void onPageInformation(PageInformation info) {
@@ -2563,9 +2687,73 @@ class SimpleSegmentVisitor {
           offset0 += rowSize;
         }
         break;
+      // AND, XNOR and REPLACE (7.4.1.5) aren't supported by pdf.js.
+      case 1:
+      case 3:
+      case 4:
+        for (var i = 0; i < regionInfo.height; i++) {
+          var mask = mask0;
+          var offset = offset0;
+          for (var j = 0; j < regionInfo.width; j++) {
+            final pixel = bitmap[i][j] != 0;
+            switch (combinationOperator) {
+              case 1: // AND
+                if (!pixel) {
+                  buffer[offset] &= ~mask;
+                }
+                break;
+              case 3: // XNOR
+                if (!pixel) {
+                  buffer[offset] ^= mask;
+                }
+                break;
+              default: // REPLACE
+                if (pixel) {
+                  buffer[offset] |= mask;
+                } else {
+                  buffer[offset] &= ~mask;
+                }
+            }
+            mask >>= 1;
+            if (mask == 0) {
+              mask = 128;
+              offset++;
+            }
+          }
+          offset0 += rowSize;
+        }
+        break;
       default:
         throw Jbig2Error('operator $combinationOperator is not supported');
     }
+  }
+
+  /// The [regionInfo] area of the page buffer, as a bitmap (the reference of
+  /// a refinement region that doesn't refer to another region, 7.4.7.4).
+  List<Uint8List> _pageBitmap(RegionSegmentInformation regionInfo) {
+    final pageInfo = currentPageInfo;
+    if (pageInfo == null) {
+      throw Jbig2Error('page information missing before region segment');
+    }
+    final rowSize = (pageInfo.width + 7) >> 3;
+    final pageHeight = buffer.length ~/ (rowSize == 0 ? 1 : rowSize);
+    final bitmap = <Uint8List>[];
+    for (var i = 0; i < regionInfo.height; i++) {
+      final row = Uint8List(regionInfo.width);
+      bitmap.add(row);
+      final y = regionInfo.y + i;
+      if (y >= pageHeight) {
+        continue;
+      }
+      for (var j = 0; j < regionInfo.width; j++) {
+        final x = regionInfo.x + j;
+        if (x >= pageInfo.width) {
+          break;
+        }
+        row[j] = (buffer[y * rowSize + (x >> 3)] >> (7 - (x & 7))) & 1;
+      }
+    }
+    return bitmap;
   }
 
   void onImmediateGenericRegion(
@@ -2597,6 +2785,93 @@ class SimpleSegmentVisitor {
     onImmediateGenericRegion(region, data, start, end);
   }
 
+  // The intermediate regions and the generic refinement regions (7.4.6.4 and
+  // 7.4.7) aren't supported by pdf.js.
+  void onIntermediateGenericRegion(
+    _GenericRegion region,
+    int currentSegment,
+    Uint8List data,
+    int start,
+    int end,
+  ) {
+    final decodingContext = DecodingContext(data, start, end);
+    regionBitmaps[currentSegment] = decodeBitmap(
+      region.mmr,
+      region.info.width,
+      region.info.height,
+      region.template,
+      region.prediction,
+      null,
+      region.at,
+      decodingContext,
+    );
+  }
+
+  List<Uint8List> _decodeRefinementRegion(
+    _RefinementRegion region,
+    List<int> referredSegments,
+    Uint8List data,
+    int start,
+    int end,
+  ) {
+    // 7.4.7.4 Reference bitmap selection.
+    List<Uint8List>? referenceBitmap;
+    if (referredSegments.isNotEmpty) {
+      referenceBitmap = regionBitmaps.remove(referredSegments[0]);
+      if (referenceBitmap == null) {
+        throw Jbig2Error('region segment ${referredSegments[0]} was not found');
+      }
+    }
+    referenceBitmap ??= _pageBitmap(region.info);
+    final decodingContext = DecodingContext(data, start, end);
+    return decodeRefinement(
+      region.info.width,
+      region.info.height,
+      region.template,
+      referenceBitmap,
+      0,
+      0,
+      region.prediction,
+      region.at,
+      decodingContext,
+    );
+  }
+
+  void onIntermediateGenericRefinementRegion(
+    _RefinementRegion region,
+    int currentSegment,
+    List<int> referredSegments,
+    Uint8List data,
+    int start,
+    int end,
+  ) {
+    regionBitmaps[currentSegment] =
+        _decodeRefinementRegion(region, referredSegments, data, start, end);
+  }
+
+  void onImmediateGenericRefinementRegion(
+    _RefinementRegion region,
+    List<int> referredSegments,
+    Uint8List data,
+    int start,
+    int end,
+  ) {
+    final bitmap =
+        _decodeRefinementRegion(region, referredSegments, data, start, end);
+    drawBitmap(region.info, bitmap);
+  }
+
+  void onImmediateLosslessGenericRefinementRegion(
+    _RefinementRegion region,
+    List<int> referredSegments,
+    Uint8List data,
+    int start,
+    int end,
+  ) {
+    onImmediateGenericRefinementRegion(
+        region, referredSegments, data, start, end);
+  }
+
   void onTables(int currentSegment, Uint8List data, int start, int end) {
     customTables[currentSegment] = decodeTablesSegment(data, start, end);
   }
@@ -2609,7 +2884,7 @@ class SimpleSegmentVisitor {
     int start,
     int end,
   ) {
-    dynamic huffmanTables;
+    SymbolDictionaryHuffmanTables? huffmanTables;
     Reader? huffmanInput;
     if (dictionary.huffman) {
       huffmanTables = getSymbolDictionaryHuffmanTables(
@@ -2620,7 +2895,7 @@ class SimpleSegmentVisitor {
       huffmanInput = Reader(data, start, end);
     }
 
-    final inputSymbols = <dynamic>[];
+    final inputSymbols = <List<Uint8List>>[];
     for (final referredSegment in referredSegments) {
       final referredSymbols = symbols[referredSegment];
       if (referredSymbols != null) {
@@ -2652,7 +2927,7 @@ class SimpleSegmentVisitor {
     int start,
     int end,
   ) {
-    final inputSymbols = <dynamic>[];
+    final inputSymbols = <List<Uint8List>>[];
     for (final referredSegment in referredSegments) {
       final referredSymbols = symbols[referredSegment];
       if (referredSymbols != null) {
@@ -2660,7 +2935,7 @@ class SimpleSegmentVisitor {
       }
     }
 
-    dynamic huffmanTables;
+    TextRegionHuffmanTables? huffmanTables;
     Reader? huffmanInput;
     if (region.huffman) {
       huffmanInput = Reader(data, start, end);

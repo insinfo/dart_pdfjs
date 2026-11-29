@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../shared/math_clamp.dart';
+import '../shared/js_compat.dart';
 import '../shared/util.dart';
 import 'base_stream.dart';
 
@@ -284,7 +285,7 @@ class AlternateCS extends ColorSpace {
       tintFn(scaled, 0, tinted, 0);
       if (usesZeroToOneRange) {
         for (var j = 0; j < baseNumComps; j++) {
-          baseBuf[pos++] = (tinted[j] * 255).round().clamp(0, 255);
+          baseBuf[pos++] = (tinted[j] * 255).toUint8Clamped();
         }
       } else {
         base.getRgbItem(tinted, 0, baseBuf, pos);
@@ -391,7 +392,7 @@ class DeviceGrayCS extends ColorSpace {
   @override
   void getRgbItem(
       List<num> src, int srcOffset, Uint8List dest, int destOffset) {
-    final c = (src[srcOffset] * 255).round().clamp(0, 255);
+    final c = (src[srcOffset] * 255).toUint8Clamped();
     dest[destOffset] = c;
     dest[destOffset + 1] = c;
     dest[destOffset + 2] = c;
@@ -411,7 +412,7 @@ class DeviceGrayCS extends ColorSpace {
     var j = srcOffset;
     var q = destOffset;
     for (var i = 0; i < count; i++) {
-      final c = (scale * src[j++]).round().clamp(0, 255);
+      final c = (scale * src[j++]).toUint8Clamped();
       dest[q++] = c;
       dest[q++] = c;
       dest[q++] = c;
@@ -430,9 +431,9 @@ class DeviceRgbCS extends ColorSpace {
   @override
   void getRgbItem(
       List<num> src, int srcOffset, Uint8List dest, int destOffset) {
-    dest[destOffset] = (src[srcOffset] * 255).round().clamp(0, 255);
-    dest[destOffset + 1] = (src[srcOffset + 1] * 255).round().clamp(0, 255);
-    dest[destOffset + 2] = (src[srcOffset + 2] * 255).round().clamp(0, 255);
+    dest[destOffset] = (src[srcOffset] * 255).toUint8Clamped();
+    dest[destOffset + 1] = (src[srcOffset + 1] * 255).toUint8Clamped();
+    dest[destOffset + 2] = (src[srcOffset + 2] * 255).toUint8Clamped();
   }
 
   @override
@@ -458,9 +459,9 @@ class DeviceRgbCS extends ColorSpace {
     var j = srcOffset;
     var q = destOffset;
     for (var i = 0; i < count; i++) {
-      dest[q++] = (scale * src[j++]).round().clamp(0, 255);
-      dest[q++] = (scale * src[j++]).round().clamp(0, 255);
-      dest[q++] = (scale * src[j++]).round().clamp(0, 255);
+      dest[q++] = (scale * src[j++]).toUint8Clamped();
+      dest[q++] = (scale * src[j++]).toUint8Clamped();
+      dest[q++] = (scale * src[j++]).toUint8Clamped();
       q += alpha01;
     }
   }
@@ -536,8 +537,7 @@ class DeviceCmykCS extends ColorSpace {
                     21.248923337353073 * k +
                     17.5119270841813) +
             k * (-21.86122147463605 * k - 189.48180835922747))
-        .round()
-        .clamp(0, 255);
+        .toUint8Clamped();
 
     dest[destOffset + 1] = (255 +
             c *
@@ -556,8 +556,7 @@ class DeviceCmykCS extends ColorSpace {
                     9.8632861493405 * k -
                     24.86741582555878) +
             k * (-20.737325471181034 * k - 187.80453709719578))
-        .round()
-        .clamp(0, 255);
+        .toUint8Clamped();
 
     dest[destOffset + 2] = (255 +
             c *
@@ -576,8 +575,7 @@ class DeviceCmykCS extends ColorSpace {
                     115.60384449646641 * k -
                     193.58209356861505) +
             k * (-22.33816807309886 * k - 180.12613974708367))
-        .round()
-        .clamp(0, 255);
+        .toUint8Clamped();
   }
 
   @override
@@ -656,9 +654,9 @@ class CalGrayCS extends ColorSpace {
     final a = src[srcOffset] * scale;
     final ag = math.pow(a, g);
     final l = yw * ag;
-    final val =
-        math.max(295.8 * math.pow(l, 0.3333333333333333) - 40.8, 0).round();
-    final c = val.clamp(0, 255);
+    final c = math
+        .max(295.8 * math.pow(l, 0.3333333333333333) - 40.8, 0)
+        .toUint8Clamped();
     dest[destOffset] = c;
     dest[destOffset + 1] = c;
     dest[destOffset + 2] = c;
@@ -953,14 +951,11 @@ class CalRGBCS extends ColorSpace {
     _matrixProduct(_srgbD65XyzToRgbMatrix, xyzFlat, xyz);
 
     dest[destOffset] =
-        mathClamp((_srgbTransferFunction(xyz[0]) * 255).round(), 0, 255)
-            .toInt();
+        (_srgbTransferFunction(xyz[0]) * 255).toUint8Clamped();
     dest[destOffset + 1] =
-        mathClamp((_srgbTransferFunction(xyz[1]) * 255).round(), 0, 255)
-            .toInt();
+        (_srgbTransferFunction(xyz[1]) * 255).toUint8Clamped();
     dest[destOffset + 2] =
-        mathClamp((_srgbTransferFunction(xyz[2]) * 255).round(), 0, 255)
-            .toInt();
+        (_srgbTransferFunction(xyz[2]) * 255).toUint8Clamped();
   }
 
   @override
@@ -1122,14 +1117,11 @@ class LabCS extends ColorSpace {
     }
 
     dest[destOffset] = (math.sqrt(r.clamp(0.0, double.infinity)) * 255.0)
-        .round()
-        .clamp(0, 255);
+        .toUint8Clamped();
     dest[destOffset + 1] = (math.sqrt(g.clamp(0.0, double.infinity)) * 255.0)
-        .round()
-        .clamp(0, 255);
+        .toUint8Clamped();
     dest[destOffset + 2] = (math.sqrt(b.clamp(0.0, double.infinity)) * 255.0)
-        .round()
-        .clamp(0, 255);
+        .toUint8Clamped();
   }
 
   @override

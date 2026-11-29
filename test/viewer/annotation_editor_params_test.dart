@@ -1,7 +1,7 @@
 @TestOn('browser')
 library;
 
-import 'package:pdfjs/src/shared/util.dart' show AnnotationEditorParamsType;
+import 'package:dart_pdfjs/src/shared/util.dart' show AnnotationEditorParamsType;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

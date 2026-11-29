@@ -3,8 +3,12 @@
 
 import 'dart:math' as math;
 import 'dart:typed_data';
+import '../shared/js_compat.dart' show jsNumberToString, jsParseInt;
 import '../shared/math_clamp.dart';
 import '../shared/util.dart';
+import 'display_utils_platform_stub.dart'
+    if (dart.library.js_interop) 'display_utils_platform_web.dart'
+    as platform;
 
 const String svgNs = 'http://www.w3.org/2000/svg';
 const String SVG_NS = svgNs;
@@ -578,6 +582,7 @@ String findContrastColor(List<num> baseColor, List<num> fixedColor) {
   return hex;
 }
 
+/// Scale factors for the canvas, necessary with HiDPI displays.
 class OutputScale {
   double sx;
   double sy;
@@ -586,26 +591,32 @@ class OutputScale {
       : sx = sx ?? pixelRatio,
         sy = sy ?? pixelRatio;
 
+  /// Returns `true` when scaling is required, `false` otherwise.
   bool get scaled => sx != 1.0 || sy != 1.0;
+
+  /// Returns `true` when scaling is symmetric, `false` otherwise.
   bool get symmetric => sx == sy;
 
-  static double get pixelRatio => 1.0;
+  /// `window.devicePixelRatio` in browsers, `1` elsewhere.
+  static double get pixelRatio => platform.devicePixelRatio();
 
+  /// Returns `true` if scaling was limited, `false` otherwise.
   bool limitCanvas(
-    double width,
-    double height,
-    double maxPixels,
-    double maxDim, [
-    double capAreaFactor = -1.0,
+    num width,
+    num height,
+    num maxPixels,
+    num maxDim, [
+    num capAreaFactor = -1,
   ]) {
     var maxAreaScale = double.infinity;
     var maxWidthScale = double.infinity;
     var maxHeightScale = double.infinity;
 
-    if (maxPixels > 0) {
-      maxAreaScale = math.sqrt(maxPixels / (width * height));
+    final cappedPixels = OutputScale.capPixels(maxPixels, capAreaFactor);
+    if (cappedPixels > 0) {
+      maxAreaScale = math.sqrt(cappedPixels / (width * height));
     }
-    if (maxDim != -1.0) {
+    if (maxDim != -1) {
       maxWidthScale = maxDim / width;
       maxHeightScale = maxDim / height;
     }
@@ -619,6 +630,94 @@ class OutputScale {
     }
     return false;
   }
+
+  /// Caps [maxPixels] to the screen area enlarged by [capAreaFactor] percent
+  /// (when it is non-negative and a screen is available).
+  static num capPixels(num maxPixels, num capAreaFactor) {
+    if (capAreaFactor >= 0) {
+      final area = platform.screenAvailableArea();
+      if (area != null) {
+        final winPixels =
+            (area * math.pow(pixelRatio, 2) * (1 + capAreaFactor / 100))
+                .ceil();
+        return maxPixels > 0 ? math.min(maxPixels, winPixels) : winPixels;
+      }
+    }
+    return maxPixels;
+  }
+}
+
+/// Runtime feature detection (`FeatureTest` in pdf.js `shared/util.js`).
+abstract final class FeatureTest {
+  static bool get isLittleEndian => Endian.host == Endian.little;
+
+  static bool get isOffscreenCanvasSupported =>
+      platform.hasGlobal('OffscreenCanvas');
+
+  static bool get isImageDecoderSupported => platform.hasGlobal('ImageDecoder');
+
+  static bool get isFloat16ArraySupported => platform.hasGlobal('Float16Array');
+
+  static bool get isSanitizerSupported => platform.hasGlobal('Sanitizer');
+
+  static bool get isCSSRoundSupported => platform.isCSSRoundSupported();
+
+  static ({
+    bool isAndroid,
+    bool isLinux,
+    bool isMac,
+    bool isWindows,
+    bool isFirefox,
+  })? _platform;
+
+  /// The operating system and browser, from `navigator`.
+  static ({
+    bool isAndroid,
+    bool isLinux,
+    bool isMac,
+    bool isWindows,
+    bool isFirefox,
+  }) get platformInfo {
+    final navigatorPlatform = platform.navigatorPlatform();
+    final userAgent = platform.navigatorUserAgent();
+    return _platform ??= (
+      isAndroid: userAgent.contains('Android'),
+      isLinux: navigatorPlatform.contains('Linux'),
+      isMac: navigatorPlatform.contains('Mac'),
+      isWindows: navigatorPlatform.contains('Win'),
+      isFirefox: userAgent.contains('Firefox'),
+    );
+  }
+}
+
+/// CSS values computed from the viewer style sheet (`CSSConstants`).
+abstract final class CSSConstants {
+  static List<int>? _commentForegroundColor;
+
+  /// The RGB value of `--comment-fg-color` (browsers only; black elsewhere).
+  static List<int> get commentForegroundColor =>
+      _commentForegroundColor ??= getRGB(
+        platform.commentForegroundColorCss() ?? 'rgb(0, 0, 0)',
+      );
+}
+
+/// The viewport of a page of a pure XFA document, from the `style` of its
+/// HTML tree root (`{attributes: {style: {width, height}}}`).
+PageViewport getXfaPageViewport(
+  Map<String, dynamic> xfaPage, {
+  double scale = 1,
+  int rotation = 0,
+}) {
+  final attributes = xfaPage['attributes'] as Map;
+  final style = attributes['style'] as Map;
+  final width = jsParseInt('${style['width']}');
+  final height = jsParseInt('${style['height']}');
+  return PageViewport(
+    viewBox: [0, 0, width, height],
+    userUnit: 1,
+    scale: scale,
+    rotation: rotation,
+  );
 }
 
 const List<String> supportedImageMimeTypes = [
@@ -677,23 +776,44 @@ List<int> getRGB(String color) {
   return [0, 0, 0];
 }
 
-/// Prevent default and stop propagation of a DOM event.
-/// This is a stub that works with package:web event objects.
-void stopEvent(dynamic evt) {
-  // In Dart web with package:web, events are js interop objects.
-  // This function would call preventDefault/stopPropagation.
+/// Prevents the default action and stops the propagation of a DOM [evt].
+void stopEvent(Object evt) => platform.stopDomEvent(evt);
+
+/// Sets the dimensions of the given element (an `HTMLElement`), using the
+/// viewport's raw dimensions and the `--total-scale-factor` CSS variable.
+///
+/// When [mustFlip] is set, the width and height are swapped for rotations of
+/// 90/270 degrees. When [mustRotate] is set, the `data-main-rotation`
+/// attribute is updated.
+void setLayerDimensions(
+  Object div,
+  PageViewport viewport, {
+  bool mustFlip = false,
+  bool mustRotate = true,
+}) {
+  final rawDims = viewport.rawDims;
+  final useRound = platform.isCSSRoundSupported();
+  final w =
+      'var(--total-scale-factor) * ${jsNumberToString(rawDims.pageWidth)}px';
+  final h =
+      'var(--total-scale-factor) * ${jsNumberToString(rawDims.pageHeight)}px';
+  final widthStr =
+      useRound ? 'round(down, $w, var(--scale-round-x))' : 'calc($w)';
+  final heightStr =
+      useRound ? 'round(down, $h, var(--scale-round-y))' : 'calc($h)';
+
+  final flip = mustFlip && viewport.rotation % 180 != 0;
+  platform.applyLayerDimensions(
+    div,
+    flip ? heightStr : widthStr,
+    flip ? widthStr : heightStr,
+    mustRotate ? '${viewport.rotation}' : null,
+  );
 }
 
-/// Set the dimensions of a layer element based on the viewport.
-void setLayerDimensions(dynamic container, PageViewport viewport) {
-  // DOM-specific callers apply these values through package:web.
-}
-
-/// Get the current transform from a canvas context.
-List<double> getCurrentTransform(dynamic ctx) {
-  // Returns the current transformation matrix as a list.
-  return [1, 0, 0, 1, 0, 0];
-}
+/// Gets the current transform of a `CanvasRenderingContext2D`.
+List<double> getCurrentTransform(Object ctx) =>
+    platform.canvasTransform(ctx) ?? const [1, 0, 0, 1, 0, 0];
 
 /// Update the hash part of a URL.
 String updateUrlHash(String url, String hash) {

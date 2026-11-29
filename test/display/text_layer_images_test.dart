@@ -2,7 +2,7 @@
 
 @TestOn('browser')
 
-import 'package:pdfjs/src/display/text_layer_images.dart';
+import 'package:dart_pdfjs/src/display/text_layer_images.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/base_stream.dart';
-import 'package:pdfjs/src/core/pdf_manager.dart';
-import 'package:pdfjs/src/core/stream.dart' as pdf_stream;
-import 'package:pdfjs/src/core/worker.dart';
-import 'package:pdfjs/src/shared/message_handler.dart';
+import 'package:dart_pdfjs/src/core/base_stream.dart';
+import 'package:dart_pdfjs/src/core/pdf_manager.dart';
+import 'package:dart_pdfjs/src/core/stream.dart' as pdf_stream;
+import 'package:dart_pdfjs/src/core/worker.dart';
+import 'package:dart_pdfjs/src/shared/message_handler.dart';
 import 'package:test/test.dart';
 
 class _Event {

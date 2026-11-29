@@ -3,7 +3,7 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/core/cff_parser.dart';
+import 'package:dart_pdfjs/src/core/cff_parser.dart';
 import 'package:test/test.dart';
 
 Uint8List _hex(String source) {

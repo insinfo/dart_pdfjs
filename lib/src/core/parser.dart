@@ -29,7 +29,7 @@ String _getInlineImageCacheKey(List<int> bytes) {
   if (i < ii) {
     strBuf.add(bytes[i]);
   }
-  return "\${ii}_\${String.fromCharCodes(strBuf)}";
+  return "${ii}_${String.fromCharCodes(strBuf)}";
 }
 
 const List<int> specialChars = [
@@ -106,7 +106,7 @@ class Lexer {
     }
 
     if (ch < 0x30 || ch > 0x39) {
-      final msg = "Invalid number: \${String.fromCharCode(ch)} (charCode $ch)";
+      final msg = "Invalid number: ${String.fromCharCode(ch)} (charCode $ch)";
       if (isSpace(ch) || ch == 0x28 || ch == 0x3c || ch == -1) {
         return 0;
       }
@@ -170,11 +170,11 @@ class Lexer {
             case -1:
               done = true;
               break;
-            case 0x6e: strBuf.add("\\n"); break;
-            case 0x72: strBuf.add("\\r"); break;
-            case 0x74: strBuf.add("\\t"); break;
-            case 0x62: strBuf.add("\\b"); break;
-            case 0x66: strBuf.add("\\f"); break;
+            case 0x6e: strBuf.add("\n"); break;
+            case 0x72: strBuf.add("\r"); break;
+            case 0x74: strBuf.add("\t"); break;
+            case 0x62: strBuf.add("\b"); break;
+            case 0x66: strBuf.add("\f"); break;
             case 0x5c:
             case 0x28:
             case 0x29:
@@ -361,7 +361,7 @@ class Lexer {
         break;
       }
       if (str.length == 128) {
-        throw FormatException("Command token too long: \${str.length}");
+        throw FormatException("Command token too long: ${str.length}");
       }
       str = possibleCommand;
       knownCommandFound = knownCommands != null && knownCommands![str] != null;
@@ -888,7 +888,7 @@ class Parser {
       final paramsArray = params is List ? params : null;
       for (int i = 0; i < filterArray.length; i++) {
         filter = xref != null ? xref.fetchIfRef(filterArray[i]) : filterArray[i];
-        if (filter is! Name) throw FormatException("Bad filter name \$filter");
+        if (filter is! Name) throw FormatException("Bad filter name $filter");
         
         dynamic p;
         if (paramsArray != null && i < paramsArray.length) {

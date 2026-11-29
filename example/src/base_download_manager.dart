@@ -3,7 +3,7 @@
 
 import 'dart:typed_data';
 
-import 'package:pdfjs/src/display/display_utils.dart' show isPdfFile;
+import 'package:dart_pdfjs/src/display/display_utils.dart' show isPdfFile;
 
 /// Browser services used by [BaseDownloadManager].
 abstract interface class DownloadRuntime {

@@ -122,6 +122,16 @@ void main() {
       expect(data.originalRange(3, 2), (3, 1));
     });
 
+    test('decomposes any script with Unicode NFD', () {
+      // Vietnamese (stacked marks), Greek tonos, Ohm sign (singleton) and a
+      // circled digit (NFKC).
+      final data = normalizeFindText('Việt ά \u2126 \u2460');
+      expect(data.text, 'Vie\u0323\u0302t \u03b1\u0301 \u03a9 1');
+      expect(data.hasDiacritics, isTrue);
+      // 'e' + the two marks of 'ệ' map back to its single source character.
+      expect(data.originalRange(2, 3), (2, 1));
+    });
+
     test('joins probable words split with a dash at end of line', () {
       final data = normalizeFindText('opti-\nmize');
       expect(data.text, 'optimize');

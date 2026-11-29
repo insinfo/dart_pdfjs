@@ -6,9 +6,23 @@ import 'dart:typed_data';
 
 import '../shared/message_handler.dart';
 import '../shared/util.dart';
+import 'annotation.dart'
+    show
+        AnnotationFactory,
+        AnnotationGlobals,
+        AnnotationStorageMap,
+        getNewAnnotationsMap;
+import 'base_stream.dart';
+import 'core_utils.dart';
 import 'document.dart';
+import 'metadata_parser.dart' show MetadataSerializable;
+import 'editor/pdf_editor.dart';
 import 'pdf_manager.dart';
 import 'primitives.dart';
+import 'stream.dart';
+import 'struct_tree.dart';
+import 'writer.dart';
+import 'xref.dart';
 
 /// A cancellable unit of work owned by a document worker.
 class WorkerTask {
@@ -117,7 +131,24 @@ class WorkerDocumentHandler {
 
     handler.on('Ready', (_) async {
       ensureNotTerminated();
-      return loadDocument();
+      try {
+        return await loadDocument();
+      } on PasswordException {
+        rethrow;
+      } on AbortException {
+        rethrow;
+      } catch (_) {
+        // As in pdf.js, a document that can't be parsed normally (e.g. a
+        // broken XRef table) is loaded again in recovery mode.
+        ensureNotTerminated();
+        return loadDocument(recoveryMode: true);
+      }
+    });
+    handler.on('UpdatePassword', (dynamic password) {
+      ensureNotTerminated();
+      // The next `Ready` request parses the document again with it.
+      pdfManager.updatePassword(password as String);
+      return null;
     });
     handler.on('GetPage', _getPage);
     handler.on('GetPageIndex', (dynamic data) {
@@ -149,9 +180,16 @@ class WorkerDocumentHandler {
     });
     handler.on('GetMetadata', (_) async {
       ensureNotTerminated();
+      final metadata = await pdfManager.ensureCatalog('metadata');
       return <dynamic>[
         await pdfManager.ensureDoc('documentInfo'),
-        await pdfManager.ensureCatalog('metadata'),
+        // What the structured clone of pdf.js' plain object would give.
+        metadata is MetadataSerializable
+            ? <String, dynamic>{
+                'parsedData': metadata.parsedData,
+                'rawData': metadata.rawData,
+              }
+            : metadata,
         await pdfManager.ensureCatalog('hasStructTree'),
       ];
     });
@@ -168,8 +206,70 @@ class WorkerDocumentHandler {
     });
     _documentAction('HasJSActions', 'hasJSActions');
     _documentAction('GetCalculationOrderIds', 'calculationOrderIds');
+    handler.on('SaveDocument', _saveDocument);
+    handler.on('ExtractPages', _extractPages);
     handler.on('GetOperatorList', _getOperatorList);
     handler.on('GetTextContent', _getTextContent);
+    handler.on('GetAnnotationsByType', (dynamic data) async {
+      ensureNotTerminated();
+      final values = _map(data);
+      final types = values['types'] is Iterable
+          ? <int?>{
+              for (final type in values['types'] as Iterable)
+                (type as num?)?.toInt(),
+            }
+          : null;
+      final skip = values['pageIndexesToSkip'] is Iterable
+          ? <int>{
+              for (final index in values['pageIndexesToSkip'] as Iterable)
+                (index as num).toInt(),
+            }
+          : null;
+      final numPages = (await pdfManager.ensureDoc('numPages') as num).toInt();
+      final annotationGlobals = await pdfManager.ensureDoc('annotationGlobals');
+      if (annotationGlobals is! AnnotationGlobals) {
+        return null;
+      }
+      final pagePromises = <Future<void>>[];
+      final annotationPromises = <Future<Map<String, dynamic>?>>[];
+      WorkerTask? task;
+      try {
+        for (var i = 0; i < numPages; i++) {
+          if (skip?.contains(i) ?? false) {
+            continue;
+          }
+          final currentTask = task ??= startTask('GetAnnotationsByType');
+          pagePromises.add(() async {
+            final page = await pdfManager.getPage(i);
+            if (page is Page) {
+              await page.collectAnnotationsByType(
+                handler,
+                currentTask,
+                types,
+                annotationPromises,
+                annotationGlobals,
+              );
+            }
+          }());
+        }
+        await Future.wait(pagePromises);
+        final annotations = await Future.wait(annotationPromises);
+        return annotations.whereType<Map<String, dynamic>>().toList();
+      } finally {
+        if (task != null) {
+          finishTask(task);
+        }
+      }
+    });
+    handler.on('GetAnnotations', (dynamic data) {
+      ensureNotTerminated();
+      final values = _map(data);
+      final index = _pageIndex(values);
+      return runTask<dynamic>('GetAnnotations: page $index', (task) async {
+        final page = await pdfManager.getPage(index) as Page;
+        return page.getAnnotationsData(handler, task, _int(values['intent']));
+      });
+    });
     handler.on('GetStructTree', (dynamic data) async {
       ensureNotTerminated();
       final page = await pdfManager.getPage(_pageIndex(data));
@@ -201,6 +301,384 @@ class WorkerDocumentHandler {
     });
   }
 
+  /// The `SaveDocument` action: writes the values of the annotation storage
+  /// (form fields, new/edited annotations, XFA data) in an incremental update
+  /// appended to the original data and resolves with the whole new file.
+  ///
+  /// Unlike pdf.js, where the editor annotations are first written and the
+  /// pages saved concurrently, the work is started in the same order but the
+  /// futures resolve on the single Dart event loop; the produced document is
+  /// the same.
+  Future<Uint8List> _saveDocument(dynamic data) async {
+    ensureNotTerminated();
+    final values = _map(data);
+    final isPureXfa = values['isPureXfa'] == true;
+    final numPages = _int(values['numPages']);
+    final rawStorage = values['annotationStorage'];
+    final AnnotationStorageMap? annotationStorage = rawStorage is Map
+        ? (rawStorage is AnnotationStorageMap
+            ? rawStorage
+            : rawStorage.cast<String, dynamic>())
+        : null;
+    final filename = values['filename'] as String?;
+
+    final globalResults = await Future.wait<dynamic>([
+      pdfManager.requestLoadedStream(),
+      pdfManager.ensureCatalog('acroForm'),
+      pdfManager.ensureCatalog('acroFormRef'),
+      pdfManager.ensureDoc('startXRef'),
+      pdfManager.ensureDoc('xref'),
+      pdfManager.ensureCatalog('structTreeRoot'),
+    ]);
+    final changes = RefSetCache();
+    final promises = <Future<dynamic>>[];
+
+    final newAnnotationsByPage =
+        !isPureXfa ? getNewAnnotationsMap(annotationStorage) : null;
+    final stream = globalResults[0] as BaseStream;
+    final acroForm = globalResults[1];
+    final acroFormRef = globalResults[2] as Ref?;
+    final startXRef = globalResults[3] as int?;
+    final xref = globalResults[4] as XRef;
+    final rootStructTree = globalResults[5];
+    final catalogRef = xref.trailer?.getRaw('Root');
+
+    // Upstream uses `undefined` (no struct tree update), `null` (create a new
+    // struct tree) and a `StructTreeRoot` (update the existing one).
+    var createStructTree = false;
+    StructTreeRoot? structTreeRoot;
+
+    try {
+      if (newAnnotationsByPage != null) {
+        if (rootStructTree is! StructTreeRoot) {
+          if (await StructTreeRoot.canCreateStructureTree(
+            catalogRef: catalogRef,
+            pdfManager: pdfManager,
+            newAnnotationsByPage: newAnnotationsByPage,
+          )) {
+            createStructTree = true;
+          }
+        } else if (await rootStructTree.canUpdateStructTree(
+          pdfManager: pdfManager,
+          newAnnotationsByPage: newAnnotationsByPage,
+        )) {
+          structTreeRoot = rootStructTree;
+        }
+
+        final imagePromises = AnnotationFactory.generateImages(
+          [
+            for (final value in annotationStorage!.values)
+              if (value is Map) value.cast<String, dynamic>(),
+          ],
+          xref,
+          pdfManager.evaluatorOptions['isOffscreenCanvasSupported'] == true,
+        );
+        final newAnnotationPromises =
+            !createStructTree && structTreeRoot == null
+                ? promises
+                : <Future<dynamic>>[];
+        for (final entry in newAnnotationsByPage.entries) {
+          final pageIndex = entry.key;
+          final annotations = entry.value;
+          newAnnotationPromises.add(
+            runTask<void>('Save (editor): page $pageIndex', (task) async {
+              final page = await pdfManager.getPage(pageIndex) as Page;
+              await page.saveNewAnnotations(
+                handler,
+                task,
+                annotations,
+                imagePromises,
+                changes,
+              );
+            }),
+          );
+        }
+        if (createStructTree) {
+          // No structTreeRoot exists, so we need to create one.
+          promises.add(
+            Future.wait(newAnnotationPromises).then((_) async {
+              await StructTreeRoot.createStructureTree(
+                newAnnotationsByPage: newAnnotationsByPage,
+                xref: xref,
+                catalogRef: catalogRef,
+                pdfManager: pdfManager,
+                changes: changes,
+              );
+            }),
+          );
+        } else if (structTreeRoot != null) {
+          final root = structTreeRoot;
+          promises.add(
+            Future.wait(newAnnotationPromises).then((_) async {
+              await root.updateStructureTree(
+                newAnnotationsByPage: newAnnotationsByPage,
+                pdfManager: pdfManager,
+                changes: changes,
+              );
+            }),
+          );
+        }
+      }
+
+      if (isPureXfa) {
+        promises.add(
+          pdfManager.ensureDoc('serializeXfaData', [annotationStorage]),
+        );
+      } else {
+        for (var pageIndex = 0; pageIndex < numPages; pageIndex++) {
+          promises.add(
+            runTask<void>('Save: page $pageIndex', (task) async {
+              final page = await pdfManager.getPage(pageIndex) as Page;
+              await page.save(handler, task, annotationStorage, changes);
+            }),
+          );
+        }
+      }
+      final refs = await Future.wait(promises);
+
+      String? xfaData;
+      if (isPureXfa) {
+        xfaData = refs[0] as String?;
+        if (xfaData == null) {
+          return _streamBytes(stream);
+        }
+      } else if (changes.size == 0) {
+        // No new refs so just return the initial bytes
+        return _streamBytes(stream);
+      }
+
+      final needAppearances = acroFormRef != null &&
+          acroForm is Dict &&
+          changes.values
+              .any((ref) => ref is Map && ref['needAppearances'] == true);
+
+      final xfa = (acroForm is Dict ? acroForm.get('XFA') : null);
+      Ref? xfaDatasetsRef;
+      var hasXfaDatasetsEntry = false;
+      if (xfa is List) {
+        for (var i = 0, ii = xfa.length; i < ii; i += 2) {
+          if (xfa[i] == 'datasets') {
+            final ref = i + 1 < ii ? xfa[i + 1] : null;
+            xfaDatasetsRef = ref is Ref ? ref : null;
+            hasXfaDatasetsEntry = true;
+          }
+        }
+        xfaDatasetsRef ??= xref.getNewTemporaryRef();
+      } else if (xfa != null) {
+        // TODO: Support XFA streams.
+        warn('Unsupported XFA type.');
+      }
+
+      XRefInfo? newXrefInfo;
+      final trailer = xref.trailer;
+      if (trailer != null) {
+        // Get string info from Info in order to compute fileId.
+        final infoMap = <String, String>{};
+        final xrefInfo = trailer.get('Info');
+        if (xrefInfo is Dict) {
+          for (final key in xrefInfo.getKeys()) {
+            final value = xrefInfo.get(key);
+            if (value is String) {
+              infoMap[key] = stringToPDFString(value);
+            }
+          }
+        }
+
+        final encryptRef = trailer.getRaw('Encrypt');
+        final infoRef = trailer.getRaw('Info');
+        final fileIds = trailer.get('ID');
+        newXrefInfo = XRefInfo(
+          rootRef: catalogRef is Ref ? catalogRef : null,
+          encryptRef:
+              encryptRef is Ref || encryptRef is Dict ? encryptRef : null,
+          newRef: xref.getNewTemporaryRef(),
+          infoRef: infoRef is Ref ? infoRef : null,
+          infoMap: infoMap,
+          fileIds: fileIds is List ? fileIds : null,
+          startXRef: startXRef,
+          filename: filename,
+        );
+      }
+
+      return await incrementalUpdate(
+        originalData: _streamBytes(stream),
+        // Upstream passes an empty object when there's no trailer, which
+        // can't be written anyway.
+        xrefInfo: newXrefInfo ?? XRefInfo(newRef: xref.getNewTemporaryRef()),
+        changes: changes,
+        xref: xref,
+        hasXfa: xfa != null,
+        xfaDatasetsRef: xfaDatasetsRef,
+        hasXfaDatasetsEntry: hasXfaDatasetsEntry,
+        needAppearances: needAppearances,
+        acroFormRef: acroFormRef,
+        acroForm: acroForm is Dict ? acroForm : null,
+        xfaData: xfaData,
+        // Use the same kind of XRef as the previous one.
+        useXrefStream: isDict(xref.topDict, 'XRef'),
+      );
+    } finally {
+      xref.resetNewTemporaryRef();
+    }
+  }
+
+  /// The whole data of the document (`stream.bytes` in pdf.js).
+  static Uint8List _streamBytes(BaseStream stream) {
+    if (stream is Stream) {
+      return stream.bytes;
+    }
+    stream.reset();
+    return Uint8List.fromList(stream.getBytes());
+  }
+
+  /// The `ExtractPages` action: builds a new PDF from pages of this document
+  /// and/or of other documents (given as bytes), see [PDFEditor].
+  Future<Uint8List?> _extractPages(dynamic data) async {
+    ensureNotTerminated();
+    final values = _map(data);
+    final Object? rawPageInfos = values['pageInfos'];
+    if (rawPageInfos == null) {
+      warn('extractPages: nothing to extract.');
+      return null;
+    }
+    final infos = rawPageInfos is List ? rawPageInfos : <dynamic>[rawPageInfos];
+    final annotationStorage = values['annotationStorage'] is Map
+        ? Map<String, dynamic>.from(values['annotationStorage'] as Map)
+        : null;
+    var newDocumentId = 0;
+    final pageInfos = <PageInfo>[];
+    for (final rawPageInfo in infos) {
+      final pageInfo = _map(rawPageInfo);
+      final Object? source = pageInfo['document'];
+      PDFDocument? document;
+      if (source == null) {
+        final current = pdfManager.pdfDocument;
+        document = current is PDFDocument ? current : null;
+      } else if (source is Uint8List || source is ByteBuffer) {
+        document = await _loadExtractPagesDocument(
+          source,
+          docId: '${docId}_extractPages_${newDocumentId++}',
+          password: pageInfo['password']?.toString(),
+        );
+      } else {
+        warn('extractPages: invalid document.');
+      }
+      pageInfos.add(PageInfo(
+        document: document,
+        includePages: _pageList(pageInfo['includePages']),
+        excludePages: _pageList(pageInfo['excludePages']),
+        pageIndices: pageInfo['pageIndices'] is List
+            ? [for (final i in pageInfo['pageIndices'] as List) _int(i)]
+            : null,
+        insertAfter: pageInfo['insertAfter'] is num
+            ? _int(pageInfo['insertAfter'])
+            : null,
+      ));
+    }
+    WorkerTask? task;
+    try {
+      final pdfEditor = PDFEditor();
+      task = startTask('ExtractPages: ${pageInfos.length} page(s)');
+      return await pdfEditor.extractPages(
+        pageInfos,
+        annotationStorage,
+        handler,
+        task,
+      );
+    } catch (reason) {
+      warn('extractPages: $reason');
+      return null;
+    } finally {
+      if (task != null) {
+        finishTask(task);
+      }
+    }
+  }
+
+  /// Loads one of the documents given to `ExtractPages`; returns `null` when
+  /// it can't be used.
+  Future<PDFDocument?> _loadExtractPagesDocument(
+    Object source, {
+    required String docId,
+    String? password,
+  }) async {
+    final manager = LocalPdfManager(
+      source: source,
+      docId: docId,
+      handler: handler,
+      password: password,
+      evaluatorOptions: Map<String, dynamic>.of(pdfManager.evaluatorOptions),
+    );
+    final document = PDFDocument(manager, manager.stream);
+    manager.pdfDocument = document;
+    var recoveryMode = false;
+    var isValid = true;
+    while (true) {
+      try {
+        await manager.requestLoadedStream();
+        await manager.ensureDoc('checkHeader');
+        await manager.ensureDoc('parseStartXRef');
+        await manager.ensureDoc('parse', [recoveryMode]);
+        break;
+      } catch (e) {
+        if (e is XRefParseException) {
+          if (recoveryMode == false) {
+            recoveryMode = true;
+            continue;
+          } else {
+            isValid = false;
+            warn('extractPages: XRefParseException.');
+          }
+        } else if (e is PasswordException) {
+          final task = startTask('PasswordException: response ${e.code}');
+          try {
+            final response = await handler.sendWithPromise(
+              'PasswordRequest',
+              <String, dynamic>{
+                'name': e.name,
+                'message': e.message,
+                'code': e.code,
+              },
+            );
+            manager.updatePassword(_map(response)['password'].toString());
+          } catch (_) {
+            isValid = false;
+            warn('extractPages: invalid password.');
+          } finally {
+            finishTask(task);
+          }
+        } else {
+          isValid = false;
+          warn('extractPages: invalid document.');
+        }
+        if (!isValid) {
+          break;
+        }
+      }
+    }
+    // Upstream keeps going with the (invalid) document here; skip it instead
+    // since its pages can't be read.
+    if (!isValid) {
+      return null;
+    }
+    final isPureXfa = await manager.ensureDoc('isPureXfa');
+    if (isPureXfa == true) {
+      warn('extractPages does not support pure XFA documents.');
+      return null;
+    }
+    return document;
+  }
+
+  static List<Object>? _pageList(Object? value) {
+    if (value is! List) {
+      return null;
+    }
+    return [
+      for (final page in value)
+        if (page is List) [for (final i in page) _int(i)] else _int(page),
+    ];
+  }
+
   Future<Map<String, dynamic>> _getPage(dynamic data) async {
     ensureNotTerminated();
     final page = await pdfManager.getPage(_pageIndex(data));
@@ -230,6 +708,13 @@ class WorkerDocumentHandler {
           annotationStorage: values['annotationStorage'],
           modifiedIds: values['modifiedIds'],
         );
+        if (sink != null) {
+          // As in pdf.js, the last chunk is flushed once the whole page has
+          // been evaluated and the stream is then closed.
+          list.flush(
+              true, list is PageOperatorList ? list.separateAnnots : null);
+          sink.close();
+        }
         return <String, dynamic>{
           'length': list.length,
           'lastChunk': true,
@@ -297,6 +782,18 @@ class WorkerMessageHandler {
   static Map<String, WorkerDocumentHandler> get documents =>
       Map.unmodifiable(_documents);
 
+  /// Installs the worker protocol on [port] and announces it to the main
+  /// thread, like `WorkerMessageHandler.initializeFromPort` in pdf.js.
+  static MessageHandler initializeFromPort(
+    ComObj port, {
+    PdfManagerFactory? managerFactory,
+  }) {
+    final handler = MessageHandler('worker', 'main', port);
+    setup(handler, managerFactory: managerFactory);
+    handler.send('ready', null);
+    return handler;
+  }
+
   static void setup(
     MessageHandler handler, {
     PdfManagerFactory? managerFactory,
@@ -357,7 +854,7 @@ class WorkerMessageHandler {
         ? Map<String, dynamic>.from(source['evaluatorOptions'] as Map)
         : <String, dynamic>{};
     if (bytes != null) {
-      return LocalPdfManager(
+      final manager = LocalPdfManager(
         source: bytes,
         docBaseUrl: source['docBaseUrl']?.toString(),
         docId: source['docId']?.toString() ?? data['docId']?.toString(),
@@ -366,6 +863,9 @@ class WorkerMessageHandler {
         handler: handler,
         password: source['password']?.toString(),
       );
+      // As in pdf.js, the manager owns the document parsed from its stream.
+      manager.pdfDocument ??= PDFDocument(manager, manager.stream);
+      return manager;
     }
     if (source['url'] == null) throw ArgumentError('No PDF source provided');
     return NetworkPdfManager(

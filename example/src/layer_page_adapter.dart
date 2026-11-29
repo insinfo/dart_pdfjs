@@ -1,7 +1,7 @@
 // Copyright 2026 Mozilla Foundation
 // Licensed under the Apache License, Version 2.0.
 
-import 'package:pdfjs/pdfjs.dart';
+import 'package:dart_pdfjs/pdfjs.dart';
 
 /// Typed page contract consumed by the viewer overlay builders.
 ///

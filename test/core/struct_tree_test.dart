@@ -1,8 +1,8 @@
 // Copyright 2021 Mozilla Foundation
 // Ported to Dart, 2026. Apache License 2.0.
 
-import 'package:pdfjs/src/core/primitives.dart';
-import 'package:pdfjs/src/core/struct_tree.dart';
+import 'package:dart_pdfjs/src/core/primitives.dart';
+import 'package:dart_pdfjs/src/core/struct_tree.dart';
 import 'package:test/test.dart';
 
 void main() {

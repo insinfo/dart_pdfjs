@@ -2,7 +2,9 @@
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'dart:typed_data';
+import '../shared/util.dart' show warn;
 import 'ccitt.dart';
+import 'jbig2_ccittfax_wasm.dart';
 import 'decode_stream.dart';
 import 'primitives.dart';
 import 'base_stream.dart';
@@ -60,14 +62,53 @@ class CCITTFaxStream extends DecodeStream {
   bool get isImageStream => true;
   bool get isAsyncDecoder => true;
 
+  // `DecodeStream.getImageData` upstream: the image is decoded at once, by
+  // the (asynchronous) Wasm decoder when available.
+  @override
+  Future<Uint8List> getImageData(int length, [dynamic decoderOptions]) async {
+    if (!canAsyncDecodeImageFromBuffer) {
+      return decodeImage(null, length, decoderOptions);
+    }
+    final data = await stream!.asyncGetBytes();
+    return decodeImage(data, length, decoderOptions);
+  }
+
   Future<Uint8List> decodeImage([Uint8List? bytesArg, int? length, dynamic decoderOptions]) async {
     if (isEof) {
       return buffer;
     }
-    
-    // We strictly use fallback in dart to prevent WebAssembly complexity of JBig2CCITTFaxWasmImage
-    // which relies on JS Interop natively that isn't included in the core port yet.
-    return decodeImageFallback(bytesArg, length);
+    // Without the `WebAssembly` API (e.g. on the VM) the pure Dart decoder is
+    // the only one: use it directly, without warning.
+    if (!JBig2CCITTFaxWasmImage.isSupported) {
+      return decodeImageFallback(bytesArg, length);
+    }
+    if (bytesArg == null) {
+      final str = stream!;
+      if (str.isAsync) {
+        final asyncBytes = await str.asyncGetBytes();
+        bytesArg = asyncBytes.isNotEmpty ? asyncBytes : bytes;
+      } else {
+        bytesArg = bytes;
+      }
+    }
+
+    try {
+      final d = dict is Dict ? dict as Dict : Dict.empty;
+      buffer = await JBig2CCITTFaxWasmImage.decode(
+        bytesArg,
+        _intOrZero(d.get('W', 'Width')),
+        _intOrZero(d.get('H', 'Height')),
+        null,
+        params,
+      );
+    } catch (_) {
+      warn('CCITTFaxStream: Falling back to JS CCITTFax decoder.');
+      return decodeImageFallback(bytesArg, length);
+    }
+    bufferLength = buffer.length;
+    isEof = true;
+
+    return buffer;
   }
 
   Uint8List decodeImageFallback(Uint8List? bytesArg, int? length) {
@@ -104,3 +145,6 @@ class CCITTFaxStream extends DecodeStream {
     return buffer.sublist(0, length ?? bufferLength);
   }
 }
+
+// Like passing a non-number to an `i32` Wasm parameter in JavaScript.
+int _intOrZero(Object? value) => value is num ? value.toInt() : 0;

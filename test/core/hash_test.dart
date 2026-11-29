@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:test/test.dart';
 
-import 'package:pdfjs/src/core/calculate_md5.dart';
-import 'package:pdfjs/src/core/calculate_sha256.dart';
-import 'package:pdfjs/src/core/calculate_sha_other.dart';
+import 'package:dart_pdfjs/src/core/calculate_md5.dart';
+import 'package:dart_pdfjs/src/core/calculate_sha256.dart';
+import 'package:dart_pdfjs/src/core/calculate_sha_other.dart';
 
 String bytesToHex(Uint8List bytes) {
   return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join('');
