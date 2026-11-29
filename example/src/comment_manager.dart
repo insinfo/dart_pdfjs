@@ -38,6 +38,7 @@ import 'overlay_manager.dart';
 import 'pdf_link_service.dart';
 import 'sidebar.dart';
 import 'ui_utils.dart' show binarySearchFirstItem;
+import 'package:dart_pdfjs/src/display/mouse_event_coordinates.dart';
 
 /// The elements of the `#commentManagerDialog` dialog
 /// (`appConfig.editCommentDialog`).
@@ -1161,7 +1162,7 @@ class _CommentDialog {
           cancelDrag();
           return;
         }
-        final clientX = e.clientX.toDouble(), clientY = e.clientY.toDouble();
+        final clientX = e.exactClientX, clientY = e.exactClientY;
         stopEvent(e);
         _prevDragX = clientX;
         _prevDragY = clientY;
@@ -1176,7 +1177,7 @@ class _CommentDialog {
             if (pointerMoveAC == null) {
               return;
             }
-            final x = ev.clientX.toDouble(), y = ev.clientY.toDouble();
+            final x = ev.exactClientX, y = ev.exactClientY;
             _setPosition(
               _dialogX + (x - _prevDragX) / innerWidth,
               _dialogY + (y - _prevDragY) / innerHeight,
@@ -1600,8 +1601,8 @@ class _CommentPopup {
         final parentRect = _editor!.parentBoundingClientRect;
         final parentWidth = parentRect.width;
         final parentHeight = parentRect.height;
-        _prevDragX = e.clientX.toDouble();
-        _prevDragY = e.clientY.toDouble();
+        _prevDragX = e.exactClientX;
+        _prevDragY = e.exactClientY;
         final controller = pointerMoveAC = web.AbortController();
         final signal = controller.signal;
         container.classList.add('dragging');
@@ -1611,7 +1612,7 @@ class _CommentPopup {
             if (pointerMoveAC == null) {
               return; // Not dragging.
             }
-            final x = ev.clientX.toDouble(), y = ev.clientY.toDouble();
+            final x = ev.exactClientX, y = ev.exactClientY;
             _setPosition(
               _posX + (x - _prevDragX) / parentWidth,
               _posY + (y - _prevDragY) / parentHeight,

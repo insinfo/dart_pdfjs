@@ -43,6 +43,7 @@ import 'editor_delegates.dart';
 import 'editor_utils.dart';
 import 'toolbar.dart';
 import 'tools.dart';
+import '../mouse_event_coordinates.dart';
 
 /// Parameters used to build an editor (`AnnotationEditorParameters`).
 ///
@@ -974,7 +975,7 @@ abstract class AnnotationEditor implements AnnotationStorageEditor {
 
     final savedDraggable = isDraggable;
     isDraggable = false;
-    _lastPointerCoords = [event.screenX.toDouble(), event.screenY.toDouble()];
+    _lastPointerCoords = [event.exactScreenX, event.exactScreenY];
 
     final ac = web.AbortController();
     final signal = uiManager.combinedSignal(ac);
@@ -987,8 +988,8 @@ abstract class AnnotationEditor implements AnnotationStorageEditor {
         final pointerEvent = e as web.PointerEvent;
         _resizerPointermove(
           name,
-          screenX: pointerEvent.screenX.toDouble(),
-          screenY: pointerEvent.screenY.toDouble(),
+          screenX: pointerEvent.exactScreenX,
+          screenY: pointerEvent.exactScreenY,
         );
       },
       passive: true,
@@ -1678,8 +1679,8 @@ abstract class AnnotationEditor implements AnnotationStorageEditor {
     }
 
     if (wasSelected) {
-      _prevDragX = event.clientX.toDouble();
-      _prevDragY = event.clientY.toDouble();
+      _prevDragX = event.exactClientX;
+      _prevDragY = event.exactClientY;
       _dragPointerId = event.pointerId;
       _dragPointerType = event.pointerType;
       addDomListener(
@@ -1696,8 +1697,8 @@ abstract class AnnotationEditor implements AnnotationStorageEditor {
             onStartDragging();
           }
           final pointerEvent = e as web.PointerEvent;
-          final x = pointerEvent.clientX.toDouble();
-          final y = pointerEvent.clientY.toDouble();
+          final x = pointerEvent.exactClientX;
+          final y = pointerEvent.exactClientY;
           if (pointerEvent.pointerId != _dragPointerId) {
             stopEvent(e);
             return;

@@ -105,6 +105,7 @@ jobs:
           test/display/pdf_worker_browser_test.dart
           test/display/xfa_layer_test.dart
           test/display/webgpu_test.dart
+          test/display/mouse_event_coordinates_test.dart
           test/display/editor
           test/core/postscript_wasm_compiler_browser_test.dart
           test/core/jbig2_ccittfax_wasm_browser_test.dart

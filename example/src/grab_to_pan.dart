@@ -4,6 +4,7 @@
 import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
+import 'package:dart_pdfjs/src/display/mouse_event_coordinates.dart';
 
 const String grabToPanGrabClass = 'grab-to-pan-grab';
 const String grabToPanGrabbingClass = 'grab-to-pan-grabbing';
@@ -39,8 +40,8 @@ class GrabToPan {
   bool _watchingScroll = false;
   double scrollLeftStart = 0;
   double scrollTopStart = 0;
-  int clientXStart = 0;
-  int clientYStart = 0;
+  double clientXStart = 0;
+  double clientYStart = 0;
 
   bool get active => _active;
   bool get panning => _panning;
@@ -89,8 +90,8 @@ class GrabToPan {
 
     scrollLeftStart = element.scrollLeft;
     scrollTopStart = element.scrollTop;
-    clientXStart = event.clientX;
-    clientYStart = event.clientY;
+    clientXStart = event.exactClientX;
+    clientYStart = event.exactClientY;
 
     _endPan();
     _panning = true;
@@ -130,8 +131,8 @@ class GrabToPan {
       _endPan();
       return;
     }
-    final xDiff = event.clientX - clientXStart;
-    final yDiff = event.clientY - clientYStart;
+    final xDiff = event.exactClientX - clientXStart;
+    final yDiff = event.exactClientY - clientYStart;
     element.scrollTo(
       web.ScrollToOptions(
         top: scrollTopStart - yDiff,

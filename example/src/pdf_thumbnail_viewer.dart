@@ -16,6 +16,7 @@ import 'pdf_rendering_queue.dart';
 import 'pdf_thumbnail_view.dart';
 import 'renderable_view.dart';
 import 'ui_utils.dart';
+import 'package:dart_pdfjs/src/display/mouse_event_coordinates.dart';
 
 const int dragThresholdInPixels = 5;
 
@@ -549,8 +550,8 @@ final class PDFThumbnailViewer implements PDFThumbnailRenderingTarget {
           final page = int.tryParse(
               target.parentElement?.getAttribute('page-number') ?? '');
           if (page == null) return;
-          final startX = event.clientX;
-          final startY = event.clientY;
+          final startX = event.exactClientX;
+          final startY = event.exactClientY;
           final pointerId = event.pointerId;
           final controller = _dragController = web.AbortController();
           container.addEventListener(
@@ -559,14 +560,14 @@ final class PDFThumbnailViewer implements PDFThumbnailRenderingTarget {
                 final move = rawMove as web.PointerEvent;
                 if (move.pointerId != pointerId) return;
                 if (_draggedThumbnail == null &&
-                    (move.clientX - startX).abs() <= dragThresholdInPixels &&
-                    (move.clientY - startY).abs() <= dragThresholdInPixels)
+                    (move.exactClientX - startX).abs() <= dragThresholdInPixels &&
+                    (move.exactClientY - startY).abs() <= dragThresholdInPixels)
                   return;
                 _draggedThumbnail ??= getThumbnail(page - 1);
                 container.classList.add('isDragging');
                 _draggedThumbnail!.div.classList.add('dragging');
                 _updateDropMarker(
-                    move.clientX.toDouble(), move.clientY.toDouble());
+                    move.exactClientX, move.exactClientY);
                 _stopEvent(move);
               }).toJS,
               web.AddEventListenerOptions(signal: controller.signal));

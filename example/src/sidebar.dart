@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
+import 'package:dart_pdfjs/src/display/mouse_event_coordinates.dart';
 
 const Duration sidebarResizeTimeout = Duration(milliseconds: 400);
 
@@ -120,7 +121,7 @@ class Sidebar {
           }
           onStartResizing();
           _stopEvent(event);
-          _prevX = event.clientX.toDouble();
+          _prevX = event.exactClientX;
           final controller = _pointerMoveController = web.AbortController();
           final signal = controller.signal;
           sidebar.classList.add('resizing');
@@ -135,10 +136,10 @@ class Sidebar {
               ((web.Event rawMove) {
                 final move = rawMove as web.PointerEvent;
                 if (_pointerMoveController == null ||
-                    (move.clientX - _prevX).abs() < 1) return;
+                    (move.exactClientX - _prevX).abs() < 1) return;
                 _stopEvent(move);
                 final newWidth =
-                    (_width + _coefficient * (move.clientX - _prevX)).round();
+                    (_width + _coefficient * (move.exactClientX - _prevX)).round();
                 sidebar.style.width = '${newWidth}px';
               }).toJS,
               web.AddEventListenerOptions(signal: signal, capture: true));

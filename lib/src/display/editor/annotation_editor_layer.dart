@@ -22,6 +22,7 @@ import 'editor.dart';
 import 'editor_delegates.dart';
 import 'editor_utils.dart';
 import 'tools.dart';
+import '../mouse_event_coordinates.dart';
 
 /// Manage all the different editors on a page.
 class AnnotationEditorLayer {
@@ -295,7 +296,7 @@ class AnnotationEditorLayer {
           // https://source.chromium.org/chromium/chromium/src/+/main:ui/events/event_constants.h;drc=f0f5f3ceebb00da9363ccc7a1e2c0f17b6b383ba;l=115
           const dblClickThreshold = 500;
           final event = e as web.PointerEvent;
-          final clientX = event.clientX, clientY = event.clientY;
+          final clientX = event.exactClientX, clientY = event.exactClientY;
           final timeStamp = event.timeStamp.toDouble();
           final lastPointerDownTimestamp = _lastPointerDownTimestamp;
           if (timeStamp - lastPointerDownTimestamp > dblClickThreshold) {

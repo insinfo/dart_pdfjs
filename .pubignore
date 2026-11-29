@@ -20,3 +20,6 @@ example/cmaps/
 example/standard_fonts/
 example/iccs/
 example/wasm/
+
+# macOS
+.DS_Store

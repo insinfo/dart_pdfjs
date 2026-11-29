@@ -91,6 +91,7 @@ import 'view_history.dart';
 import 'viewer_document.dart';
 import 'viewer_storage.dart';
 import 'views_manager.dart';
+import 'package:dart_pdfjs/src/display/mouse_event_coordinates.dart';
 
 const Duration _forceRenderingPagesLoadedTimeout =
     Duration(milliseconds: 10000);
@@ -3327,7 +3328,7 @@ class PDFViewerApplication {
         evt.deltaX == 0 &&
         (scaleFactor - 1).abs() < 0.05 &&
         evt.deltaZ == 0;
-    final origin = <num>[evt.clientX, evt.clientY];
+    final origin = <num>[evt.exactClientX, evt.exactClientY];
 
     if (isPinchToZoom ||
         (evt.ctrlKey && supportsMouseWheelZoomCtrlKey) ||
