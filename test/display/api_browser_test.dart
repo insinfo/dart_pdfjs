@@ -255,7 +255,14 @@ void main() {
     final payload = await page.objs.getAsync(objId) as Map;
     expect(payload['width'], 2);
     expect(payload['height'], 2);
-    expect(payload['kind'], ImageKind.rgb24bpp);
+    // With an OffscreenCanvas the worker sends an ImageBitmap (pdf.js
+    // `PDFImage.createBitmap`), otherwise the RGB pixels.
+    if (FeatureTest.isOffscreenCanvasSupported) {
+      expect(payload['bitmap'], isNotNull);
+      expect(payload['data'], isNull);
+    } else {
+      expect(payload['kind'], ImageKind.rgb24bpp);
+    }
 
     await page
         .render(RenderParameters(

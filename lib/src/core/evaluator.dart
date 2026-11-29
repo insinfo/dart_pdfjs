@@ -391,8 +391,13 @@ class PartialEvaluator {
     });
   }
 
-  void _send(String actionName, List<dynamic> data) {
-    handler?.send(actionName, data);
+  void _send(String actionName, List<dynamic> data,
+      [List<dynamic>? transfers]) {
+    if (transfers == null) {
+      handler?.send(actionName, data);
+    } else {
+      handler?.send(actionName, data, transfers);
+    }
   }
 
   static void _ensureNotTerminated(dynamic task) {
@@ -645,11 +650,15 @@ class PartialEvaluator {
     Map<String, dynamic>? imgData, [
     bool cacheGlobally = false,
   ]) {
+    // Upstream transfers `imgData.bitmap || imgData.data.buffer`; the buffers
+    // are copied by the worker port anyway.
+    final bitmap = imgData?['bitmap'];
+    final transfers = bitmap == null ? null : <dynamic>[bitmap];
     if (parsingType3Font || cacheGlobally) {
-      _send('commonobj', [objId, 'Image', imgData]);
+      _send('commonobj', [objId, 'Image', imgData], transfers);
       return;
     }
-    _send('obj', [objId, pageIndex, 'Image', imgData]);
+    _send('obj', [objId, pageIndex, 'Image', imgData], transfers);
   }
 
   static int _imageDataLength(Map<String, dynamic> imgData) {

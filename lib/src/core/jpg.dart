@@ -3,6 +3,8 @@
 
 import 'dart:typed_data';
 import '../shared/util.dart';
+import 'colorspace.dart' show DeviceCmykCS;
+import 'colorspace_utils.dart' show ColorSpaceUtils;
 import 'jpeg_decoder.dart' as decoder;
 
 class JpegError extends BaseException {
@@ -168,62 +170,271 @@ class JpegImage {
     final encoded = _encodedData;
     if (encoded == null) throw JpegError('JPEG data has not been parsed.');
     try {
-      final image = decoder.JpegDecoder.decode(encoded);
+      final image = decoder.JpegDecoder.decode(
+        encoded,
+        colorTransform: options.colorTransform ?? -1,
+      );
       final targetWidth =
           params['width'] is int ? params['width'] as int : image.width;
       final targetHeight =
           params['height'] is int ? params['height'] as int : image.height;
       final forceRgba = params['forceRGBA'] == true;
-      final forceRgb = params['forceRGB'] == true || forceRgba;
-      final sourceChannels = image.bytesPerPixel;
-      final targetChannels = forceRgba ? 4 : (forceRgb ? 3 : sourceChannels);
-      final output = Uint8List(targetWidth * targetHeight * targetChannels);
-      final pixels = image.pixels;
-      final sourceWidth = image.width;
-      final sourceHeight = image.height;
-      if (targetWidth == sourceWidth &&
-          targetHeight == sourceHeight &&
-          targetChannels == sourceChannels) {
-        output.setRange(0, output.length, pixels);
-        return output;
+      final forceRgb = params['forceRGB'] == true;
+      final isSourcePdf = params['isSourcePDF'] == true;
+      final channels = image.bytesPerPixel;
+      if (channels > 4) {
+        throw JpegError('Unsupported color mode');
       }
-      final copied =
-          sourceChannels < targetChannels ? sourceChannels : targetChannels;
-      // The source column of every target column, computed once.
-      final sourceColumns = Int32List(targetWidth);
-      for (var x = 0; x < targetWidth; x++) {
-        sourceColumns[x] = (x * sourceWidth ~/ targetWidth) * sourceChannels;
+      // `_getLinearizedBlockData`: the components at the requested size.
+      final data = _resample(image, targetWidth, targetHeight);
+
+      // decodeTransform contains pairs of multiplier (-256..256) and additive.
+      var transform = options.decodeTransform;
+      // In PDF files, JPEG images with CMYK colour spaces are usually inverted
+      // (this can be observed by extracting the raw image data). Since the
+      // `/Decode` array of the image dictionary already takes care of that,
+      // only the images that don't come from a PDF file are inverted here.
+      if (!isSourcePdf && channels == 4 && transform == null) {
+        transform =
+            Int32List.fromList([-256, 255, -256, 255, -256, 255, -256, 255]);
       }
-      var target = 0;
-      for (var y = 0; y < targetHeight; y++) {
-        final sourceRow =
-            (y * sourceHeight ~/ targetHeight) * sourceWidth * sourceChannels;
-        for (var x = 0; x < targetWidth; x++) {
-          final source = sourceRow + sourceColumns[x];
-          if (sourceChannels == 1 && targetChannels >= 3) {
-            final value = pixels[source];
-            output[target] = value;
-            output[target + 1] = value;
-            output[target + 2] = value;
-          } else {
-            for (var channel = 0; channel < copied; channel++) {
-              output[target + channel] = pixels[source + channel];
-            }
+      if (transform != null) {
+        for (var i = 0; i < data.length;) {
+          for (var j = 0, k = 0; j < channels; j++, i++, k += 2) {
+            final value = ((data[i] * transform[k]) >> 8) + transform[k + 1];
+            // `Uint8ClampedArray` upstream.
+            data[i] = value < 0 ? 0 : (value > 255 ? 255 : value);
           }
-          if (targetChannels == 4) output[target + 3] = 255;
-          target += targetChannels;
         }
       }
-      return output;
+
+      final pixelCount = targetWidth * targetHeight;
+      if (channels == 1 && (forceRgba || forceRgb)) {
+        final step = forceRgba ? 4 : 3;
+        final output = Uint8List(pixelCount * step);
+        for (var i = 0, p = 0; i < pixelCount; i++, p += step) {
+          final gray = data[i];
+          output[p] = gray;
+          output[p + 1] = gray;
+          output[p + 2] = gray;
+          if (forceRgba) output[p + 3] = 255;
+        }
+        return output;
+      }
+      if (channels == 3 && forceRgba) {
+        // The YCbCr conversion was done by the decoder.
+        final output = Uint8List(pixelCount * 4);
+        for (var i = 0, p = 0, q = 0; i < pixelCount; i++, p += 4, q += 3) {
+          output[p] = data[q];
+          output[p + 1] = data[q + 1];
+          output[p + 2] = data[q + 2];
+          output[p + 3] = 255;
+        }
+        return output;
+      }
+      if (channels == 4 && (forceRgba || forceRgb)) {
+        // `_convertCmykToRgba` / `_convertCmykToRgb` (the YCCK conversion
+        // was done by the decoder).
+        final cmyk = ColorSpaceUtils.cmyk;
+        if (forceRgba) {
+          cmyk.getRgbBuffer(data, 0, pixelCount, data, 0, 8, 1);
+          if (cmyk is DeviceCmykCS) {
+            // The alpha-component isn't updated by `DeviceCmykCS`.
+            for (var i = 3; i < data.length; i += 4) {
+              data[i] = 255;
+            }
+          }
+          return data;
+        }
+        cmyk.getRgbBuffer(data, 0, pixelCount, data, 0, 8, 0);
+        return Uint8List.sublistView(data, 0, pixelCount * 3);
+      }
+      return data;
     } on decoder.JpegDecodeException catch (error) {
       throw JpegError(error.message);
     }
   }
 
-  static dynamic canUseImageDecoder(Uint8List data, int? colorTransform) {
-    // Retorna false ou objeto com exifStart/exifEnd. Em Dart Native cross-platform, geralmente false.
-    return false;
+  /// Nearest-neighbour resampling of the decoded components to the given
+  /// size. The result (the decoder's own buffer when the size is unchanged)
+  /// may be modified in place.
+  static Uint8List _resample(decoder.JpegImage image, int width, int height) {
+    final channels = image.bytesPerPixel;
+    final pixels = image.pixels;
+    final sourceWidth = image.width;
+    final sourceHeight = image.height;
+    if (width == sourceWidth && height == sourceHeight) {
+      return pixels;
+    }
+    final output = Uint8List(width * height * channels);
+    // The source column of every target column, computed once.
+    final sourceColumns = Int32List(width);
+    for (var x = 0; x < width; x++) {
+      sourceColumns[x] = (x * sourceWidth ~/ width) * channels;
+    }
+    var target = 0;
+    for (var y = 0; y < height; y++) {
+      final sourceRow = (y * sourceHeight ~/ height) * sourceWidth * channels;
+      for (var x = 0; x < width; x++) {
+        final source = sourceRow + sourceColumns[x];
+        for (var channel = 0; channel < channels; channel++) {
+          output[target++] = pixels[source + channel];
+        }
+      }
+    }
+    return output;
   }
+
+  /// Whether the browser `ImageDecoder` can decode [data] like pdf.js
+  /// would: `null` when it can't (CMYK images, or RGB ones without color
+  /// transform), otherwise the position of the EXIF block (if any), which
+  /// must be blanked so that its orientation isn't applied.
+  static JpegImageDecoderInfo? canUseImageDecoder(
+    Uint8List data, [
+    int? colorTransform = -1,
+  ]) {
+    final view = ByteData.sublistView(data);
+    JpegImageDecoderInfo? exifOffsets;
+    var offset = 0;
+    int? numComponents;
+    var fileMarker = view.getUint16(offset);
+    offset += 2;
+    if (fileMarker != /* SOI (Start of Image) = */ 0xffd8) {
+      throw JpegError('SOI not found');
+    }
+    fileMarker = view.getUint16(offset);
+    offset += 2;
+
+    markerLoop:
+    while (fileMarker != /* EOI (End of Image) = */ 0xffd9) {
+      switch (fileMarker) {
+        case 0xffe1: // APP1 - Exif
+          final block = _readDataBlock(data, view, offset);
+          offset = block.newOffset;
+          final appData = block.appData;
+
+          // 'Exif\x00\x00'
+          if (appData.length >= 6 &&
+              appData[0] == 0x45 &&
+              appData[1] == 0x78 &&
+              appData[2] == 0x69 &&
+              appData[3] == 0x66 &&
+              appData[4] == 0 &&
+              appData[5] == 0) {
+            if (exifOffsets != null) {
+              throw JpegError('Duplicate EXIF-blocks found.');
+            }
+            // Don't do the EXIF-block replacement here, see `JpegStream`,
+            // since that can modify the original PDF document.
+            exifOffsets = JpegImageDecoderInfo(
+              exifStart: block.oldOffset + 6,
+              exifEnd: block.newOffset,
+            );
+          }
+          fileMarker = view.getUint16(offset);
+          offset += 2;
+          continue markerLoop;
+        case 0xffc0: // SOF0 (Start of Frame, Baseline DCT)
+        case 0xffc1: // SOF1 (Start of Frame, Extended DCT)
+        case 0xffc2: // SOF2 (Start of Frame, Progressive DCT)
+          // Skip marker length, precision, scanLines and samplesPerLine.
+          numComponents = data[offset + (2 + 1 + 2 + 2)];
+          break markerLoop;
+        case 0xffff: // Fill bytes
+          if (data[offset] != 0xff) {
+            // Avoid skipping a valid marker.
+            offset--;
+          }
+      }
+      offset = _skipData(data, view, offset);
+      fileMarker = view.getUint16(offset);
+      offset += 2;
+    }
+    if (numComponents == 4) {
+      return null;
+    }
+    if (numComponents == 3 && colorTransform == 0) {
+      return null;
+    }
+    return exifOffsets ?? const JpegImageDecoderInfo();
+  }
+}
+
+/// The result of [JpegImage.canUseImageDecoder] (`exifOffsets || {}` in
+/// pdf.js).
+class JpegImageDecoderInfo {
+  const JpegImageDecoderInfo({this.exifStart, this.exifEnd});
+
+  final int? exifStart;
+  final int? exifEnd;
+}
+
+/// `findNextFileMarker` of pdf.js.
+({String? invalid, int marker, int offset})? _findNextFileMarker(
+  Uint8List data,
+  ByteData view,
+  int currentPos, [
+  int? startPos,
+]) {
+  final maxPos = data.length - 1;
+  final start = startPos ?? currentPos;
+  var newPos = start < currentPos ? start : currentPos;
+
+  if (currentPos >= maxPos) {
+    return null; // Don't attempt to read non-existent data and just return.
+  }
+  final currentMarker = view.getUint16(currentPos);
+  if (currentMarker >= 0xffc0 && currentMarker <= 0xfffe) {
+    return (invalid: null, marker: currentMarker, offset: currentPos);
+  }
+  var newMarker = view.getUint16(newPos);
+  while (!(newMarker >= 0xffc0 && newMarker <= 0xfffe)) {
+    if (++newPos >= maxPos) {
+      return null; // Don't attempt to read non-existent data and just return.
+    }
+    newMarker = view.getUint16(newPos);
+  }
+  return (
+    invalid: currentMarker.toRadixString(16),
+    marker: newMarker,
+    offset: newPos,
+  );
+}
+
+/// `readDataBlock` of pdf.js.
+({Uint8List appData, int oldOffset, int newOffset}) _readDataBlock(
+  Uint8List data,
+  ByteData view,
+  int offset,
+) {
+  final length = view.getUint16(offset);
+  offset += 2;
+  var endOffset = offset + length - 2;
+
+  final fileMarker = _findNextFileMarker(data, view, endOffset, offset);
+  if (fileMarker?.invalid != null) {
+    warn('readDataBlock - incorrect length, current marker is: '
+        '${fileMarker!.invalid}');
+    endOffset = fileMarker.offset;
+  }
+  if (endOffset > data.length) {
+    endOffset = data.length;
+  }
+  final array = Uint8List.sublistView(data, offset, endOffset);
+  return (appData: array, oldOffset: offset, newOffset: offset + array.length);
+}
+
+/// `skipData` of pdf.js.
+int _skipData(Uint8List data, ByteData view, int offset) {
+  final length = view.getUint16(offset);
+  offset += 2;
+  final endOffset = offset + length - 2;
+
+  final fileMarker = _findNextFileMarker(data, view, endOffset, offset);
+  if (fileMarker?.invalid != null) {
+    return fileMarker!.offset;
+  }
+  return endOffset;
 }
 
 class _JpegFrame {

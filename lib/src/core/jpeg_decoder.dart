@@ -79,7 +79,13 @@ class JpegDecodeException implements Exception {
 /// row and column instead of 64 multiplications.
 abstract final class JpegDecoder {
   /// Decodes [bytes] to interleaved samples.
-  static JpegImage decode(Uint8List bytes) => _Decoder(bytes).decode();
+  ///
+  /// [colorTransform] is the `ColorTransform` entry of the PDF image (`-1`
+  /// when absent); as in pdf.js (`JpegImage._isColorConversionNeeded`) it
+  /// decides whether the components are YCbCr (YCCK) when the file has no
+  /// Adobe marker.
+  static JpegImage decode(Uint8List bytes, {int colorTransform = -1}) =>
+      (_Decoder(bytes)..colorTransform = colorTransform).decode();
 
   /// Reads the frame header only: dimensions, component count and whether the
   /// file is one this decoder can read.
@@ -295,6 +301,28 @@ class _Decoder {
   /// Adobe APP14 colour transform: -1 when absent, otherwise 0, 1 or 2.
   int adobeTransform = -1;
   bool sawAdobe = false;
+  int colorTransform = -1;
+
+  /// `JpegImage._isColorConversionNeeded` of pdf.js.
+  bool get _isColorConversionNeeded {
+    if (sawAdobe) {
+      // The adobe transform marker overrides any previous setting.
+      return adobeTransform != 0;
+    }
+    if (components.length == 3) {
+      if (colorTransform == 0) {
+        return false;
+      }
+      if (components[0].id == /* "R" = */ 0x52 &&
+          components[1].id == /* "G" = */ 0x47 &&
+          components[2].id == /* "B" = */ 0x42) {
+        // The three components are indexed as RGB in ASCII.
+        return false;
+      }
+      return true;
+    }
+    return colorTransform == 1;
+  }
 
   // Bit reader state.
   int bitBuffer = 0;
@@ -1341,8 +1369,7 @@ class _Decoder {
       final y = sample(0);
       final cb = sample(1);
       final cr = sample(2);
-      // Adobe transform 0 means the three components are already RGB.
-      final isRgb = sawAdobe && adobeTransform == 0;
+      final isRgb = !_isColorConversionNeeded;
       final pixels = Uint8List(width * height * 3);
       for (var i = 0, p = 0; i < y.length; i++, p += 3) {
         if (isRgb) {
@@ -1366,9 +1393,9 @@ class _Decoder {
       final c1 = sample(1);
       final c2 = sample(2);
       final k = sample(3);
-      // Transform 2 means YCCK: the first three channels are YCbCr and must be
-      // converted before they mean anything as CMY.
-      final ycck = adobeTransform == 2;
+      // YCCK: the first three channels are YCbCr and must be converted
+      // before they mean anything as CMY.
+      final ycck = _isColorConversionNeeded;
       final pixels = Uint8List(width * height * 4);
       final rgb = Uint8List(3);
       for (var i = 0, p = 0; i < c0.length; i++, p += 4) {

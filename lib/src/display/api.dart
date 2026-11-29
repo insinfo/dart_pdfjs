@@ -526,7 +526,7 @@ Future<void> _loadDocument(
                 : null,
             'isOffscreenCanvasSupported':
                 FeatureTest.isOffscreenCanvasSupported,
-            'isImageDecoderSupported': FeatureTest.isImageDecoderSupported,
+            'isImageDecoderSupported': FeatureTest.defaultUseImageDecoder,
             'iccUrl': parameters.iccUrl,
             'hasGPU': hasGPU,
             ...parameters.evaluatorOptions,

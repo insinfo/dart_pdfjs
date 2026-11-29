@@ -4,12 +4,15 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../shared/image_utils.dart';
 import '../shared/math_clamp.dart';
 import '../shared/util.dart';
 import 'base_stream.dart';
 import 'colorspace.dart';
 import 'colorspace_utils.dart';
 import 'decode_stream.dart';
+import 'image_bitmap_stub.dart'
+    if (dart.library.js_interop) 'image_bitmap_web.dart' as bitmap_platform;
 import 'image_resizer.dart';
 import 'jpeg_stream.dart';
 import 'jpx.dart';
@@ -113,7 +116,8 @@ class PDFImage {
         if (image.fallbackDims == null) {
           throw FormatError('Invalid image width: $w or height: $h');
         }
-        warn('PDFImage - using the Width/Height of the parent image, for SMask/Mask data.');
+        warn(
+            'PDFImage - using the Width/Height of the parent image, for SMask/Mask data.');
         if (!validWidth) {
           w = image.fallbackDims!['width'];
         }
@@ -183,8 +187,7 @@ class PDFImage {
 
       if (jpxDecoderOptions != null) {
         jpxDecoderOptions!['numComponents'] = hasColorSpace ? numComps : 0;
-        jpxDecoderOptions!['isIndexedColormap'] =
-            colorSpace!.name == 'Indexed';
+        jpxDecoderOptions!['isIndexedColormap'] = colorSpace!.name == 'Indexed';
       }
     } else {
       numComps = 1;
@@ -196,7 +199,8 @@ class PDFImage {
 
     if (decode != null) {
       final decodeList = decode!.map((e) => (e as num).toDouble()).toList();
-      if ((colorSpace != null && !colorSpace!.isDefaultDecode(decodeList, bpc)) ||
+      if ((colorSpace != null &&
+              !colorSpace!.isDefaultDecode(decodeList, bpc)) ||
           (isMask && !ColorSpace.isDefaultDecodeMap(decodeList, 1))) {
         needsDecode = true;
         final max = (1 << bpc) - 1;
@@ -297,7 +301,8 @@ class PDFImage {
 
     final interpolate = dict.get('I', 'Interpolate');
     final decode = dict.getArray('D', 'Decode');
-    final inverseDecode = decode is List && decode.isNotEmpty && (decode[0] as num) > 0;
+    final inverseDecode =
+        decode is List && decode.isNotEmpty && (decode[0] as num) > 0;
 
     final computedLength = ((width + 7) >> 3) * height;
     final imgArray = await image.getImageData(computedLength);
@@ -338,11 +343,15 @@ class PDFImage {
     };
   }
 
-  int get drawWidth =>
-      math.max(width, math.max(smask?.width ?? 0, (mask is PDFImage ? (mask as PDFImage).width : 0)));
+  int get drawWidth => math.max(
+      width,
+      math.max(smask?.width ?? 0,
+          (mask is PDFImage ? (mask as PDFImage).width : 0)));
 
-  int get drawHeight =>
-      math.max(height, math.max(smask?.height ?? 0, (mask is PDFImage ? (mask as PDFImage).height : 0)));
+  int get drawHeight => math.max(
+      height,
+      math.max(smask?.height ?? 0,
+          (mask is PDFImage ? (mask as PDFImage).height : 0)));
 
   void decodeBuffer(List<int> buffer) {
     if (bpc == 1) {
@@ -499,7 +508,8 @@ class PDFImage {
           for (var j = 0; j < numC; ++j) {
             final color = imageComps[imageOffset + j];
             final maskOffset = j * 2;
-            if (color < maskList[maskOffset] || color > maskList[maskOffset + 1]) {
+            if (color < maskList[maskOffset] ||
+                color > maskList[maskOffset + 1]) {
               opacity = 255;
               break;
             }
@@ -540,9 +550,14 @@ class PDFImage {
         continue;
       }
       final k = 255 / alpha;
-      buffer[i] = MathClamp(((buffer[i] - matteR) * k + matteR).round(), 0, 255).toInt();
-      buffer[i + 1] = MathClamp(((buffer[i + 1] - matteG) * k + matteG).round(), 0, 255).toInt();
-      buffer[i + 2] = MathClamp(((buffer[i + 2] - matteB) * k + matteB).round(), 0, 255).toInt();
+      buffer[i] = MathClamp(((buffer[i] - matteR) * k + matteR).round(), 0, 255)
+          .toInt();
+      buffer[i + 1] =
+          MathClamp(((buffer[i + 1] - matteG) * k + matteG).round(), 0, 255)
+              .toInt();
+      buffer[i + 2] =
+          MathClamp(((buffer[i + 2] - matteB) * k + matteB).round(), 0, 255)
+              .toInt();
     }
   }
 
@@ -566,8 +581,13 @@ class PDFImage {
     final bitsPerComp = bpc;
 
     final rowBytes = (origWidth * nComps * bitsPerComp + 7) >> 3;
-    final mustBeResized =
-        isOffscreenCanvasSupported && ImageResizer.needsToBeResized(dWidth, dHeight);
+    final mustBeResized = isOffscreenCanvasSupported &&
+        ImageResizer.needsToBeResized(dWidth, dHeight);
+    // The `ImageBitmap` paths of pdf.js need an `OffscreenCanvas` here too
+    // (the option comes from the main thread).
+    final useBitmap = isOffscreenCanvasSupported &&
+        !mustBeResized &&
+        bitmap_platform.isOffscreenCanvasSupported;
 
     if (smask == null && mask == null && colorSpace?.name == 'DeviceRGBA') {
       imgData['kind'] = ImageKind.RGBA_32BPP;
@@ -576,6 +596,9 @@ class PDFImage {
         internal: isOffscreenCanvasSupported && mustBeResized,
       );
       imgData['data'] = imgArray;
+      if (useBitmap) {
+        return createBitmap(ImageKind.RGBA_32BPP, dWidth, dHeight, imgArray);
+      }
       if (isOffscreenCanvasSupported && mustBeResized) {
         return ImageResizer.createImage(imgData, false);
       }
@@ -586,7 +609,9 @@ class PDFImage {
       int? kind;
       if (colorSpace?.name == 'DeviceGray' && bitsPerComp == 1) {
         kind = ImageKind.GRAYSCALE_1BPP;
-      } else if (colorSpace?.name == 'DeviceRGB' && bitsPerComp == 8 && !needsDecode) {
+      } else if (colorSpace?.name == 'DeviceRGB' &&
+          bitsPerComp == 8 &&
+          !needsDecode) {
         kind = ImageKind.RGB_24BPP;
       }
 
@@ -595,8 +620,15 @@ class PDFImage {
           mask == null &&
           dWidth == origWidth &&
           dHeight == origHeight) {
+        final transferable = await _getImage(origWidth, origHeight);
+        if (transferable != null) {
+          return transferable;
+        }
         final data = await getImageBytes(origHeight * rowBytes,
             internal: isOffscreenCanvasSupported && mustBeResized);
+        if (useBitmap) {
+          return createBitmap(kind, origWidth, origHeight, data);
+        }
         imgData['kind'] = kind;
         imgData['data'] = data;
 
@@ -611,28 +643,60 @@ class PDFImage {
         return imgData;
       }
 
-      if (image is JpegStream && smask == null && mask == null && !needsDecode) {
+      if (image is JpegStream &&
+          smask == null &&
+          mask == null &&
+          !needsDecode) {
         var imageLength = origHeight * rowBytes;
-        switch (colorSpace?.name) {
-          case 'DeviceGray':
-            imageLength *= 3;
-            continue devRgb;
-          devRgb:
-          case 'DeviceRGB':
-          case 'DeviceCMYK':
-            imgData['kind'] = ImageKind.RGB_24BPP;
-            imgData['data'] = await getImageBytes(
+        if (useBitmap) {
+          var isHandled = false;
+          switch (colorSpace?.name) {
+            case 'DeviceGray':
+              // Avoid truncating the image, since `JpegImage.getData` will
+              // expand the image data when `forceRGB === true`.
+              imageLength *= 4;
+              isHandled = true;
+            case 'DeviceRGB':
+              imageLength = imageLength ~/ 3 * 4;
+              isHandled = true;
+            case 'DeviceCMYK':
+              isHandled = true;
+          }
+          if (isHandled) {
+            final transferable = await _getImage(dWidth, dHeight);
+            if (transferable != null) {
+              return transferable;
+            }
+            final rgba = await getImageBytes(
               imageLength,
               drawWidth: dWidth,
               drawHeight: dHeight,
-              forceRGB: true,
-              internal: mustBeResized,
+              forceRGBA: true,
+              internal: true,
             );
-            if (mustBeResized) {
-              return ImageResizer.createImage(imgData);
-            }
-            return imgData;
-        }
+            return createBitmap(ImageKind.RGBA_32BPP, dWidth, dHeight, rgba);
+          }
+        } else
+          switch (colorSpace?.name) {
+            case 'DeviceGray':
+              imageLength *= 3;
+              continue devRgb;
+            devRgb:
+            case 'DeviceRGB':
+            case 'DeviceCMYK':
+              imgData['kind'] = ImageKind.RGB_24BPP;
+              imgData['data'] = await getImageBytes(
+                imageLength,
+                drawWidth: dWidth,
+                drawHeight: dHeight,
+                forceRGB: true,
+                internal: mustBeResized,
+              );
+              if (mustBeResized) {
+                return ImageResizer.createImage(imgData);
+              }
+              return imgData;
+          }
       }
     }
 
@@ -646,13 +710,22 @@ class PDFImage {
     var alpha01 = 0;
     var maybeUndoPreblend = false;
 
+    imgData['kind'] = ImageKind.RGBA_32BPP;
     if (!forceRGBA && smask == null && mask == null) {
-      imgData['kind'] = ImageKind.RGB_24BPP;
-      data = Uint8List(dWidth * dHeight * 3);
-      alpha01 = 0;
+      if (!useBitmap) {
+        imgData['kind'] = ImageKind.RGB_24BPP;
+        data = Uint8List(dWidth * dHeight * 3);
+        alpha01 = 0;
+      } else {
+        // An opaque RGBA buffer, as the `ImageData` of pdf.js.
+        data = Uint8List(dWidth * dHeight * 4);
+        for (var i = 3; i < data.length; i += 4) {
+          data[i] = 0xff;
+        }
+        alpha01 = 1;
+      }
       maybeUndoPreblend = false;
     } else {
-      imgData['kind'] = ImageKind.RGBA_32BPP;
       data = Uint8List(dWidth * dHeight * 4);
       alpha01 = 1;
       maybeUndoPreblend = true;
@@ -679,11 +752,77 @@ class PDFImage {
       undoPreblend(data, dWidth, actualHeight);
     }
 
+    if (useBitmap) {
+      return <String, dynamic>{
+        'data': null,
+        'width': dWidth,
+        'height': dHeight,
+        'bitmap': bitmap_platform.createRgbaBitmap(data, dWidth, dHeight),
+        'interpolate': interpolate,
+      };
+    }
+
     imgData['data'] = data;
     if (mustBeResized) {
       return ImageResizer.createImage(imgData);
     }
     return imgData;
+  }
+
+  /// `PDFImage.createBitmap` of pdf.js: the pixels of [src] (of the given
+  /// [kind]) as an `ImageBitmap`.
+  Map<String, dynamic> createBitmap(
+    int kind,
+    int width,
+    int height,
+    Uint8List src,
+  ) {
+    final length = width * height * 4;
+    Uint8List rgba;
+    if (kind == ImageKind.RGBA_32BPP) {
+      // `new ImageData(src, width, height)` needs exactly `length` bytes.
+      rgba = src.length == length
+          ? src
+          : (Uint8List(length)
+            ..setAll(
+                0,
+                src.length > length
+                    ? Uint8List.sublistView(src, 0, length)
+                    : src));
+    } else {
+      rgba = Uint8List(length);
+      convertToRGBA(<String, dynamic>{
+        'kind': kind,
+        'src': src,
+        'dest':
+            Uint32List.view(rgba.buffer, rgba.offsetInBytes, width * height),
+        'width': width,
+        'height': height,
+        'inverseDecode': needsDecode,
+      });
+    }
+    return <String, dynamic>{
+      'data': null,
+      'width': width,
+      'height': height,
+      'bitmap': bitmap_platform.createRgbaBitmap(rgba, width, height),
+      'interpolate': interpolate,
+    };
+  }
+
+  /// `PDFImage.#getImage` of pdf.js: the image decoded by the browser.
+  Future<Map<String, dynamic>?> _getImage(int width, int height) async {
+    final bitmap = await image.getTransferableImage();
+    if (bitmap == null) {
+      return null;
+    }
+    return <String, dynamic>{
+      'data': null,
+      'width': width,
+      'height': height,
+      'bitmap': bitmap,
+      'interpolate': interpolate,
+    };
   }
 
   Future<void> fillGrayBuffer(
@@ -777,7 +916,8 @@ class PDFImage {
       for (var row = 0; row < rows; row++) {
         final py = (row * yRatio).floor() * srcWidth;
         for (var col = 0; col < outputWidth; col++) {
-          buffer[destIndex] = ((scale * comps[py + xMap[col]]).round()) ^ maskVal;
+          buffer[destIndex] =
+              ((scale * comps[py + xMap[col]]).round()) ^ maskVal;
           destIndex += stride;
         }
       }

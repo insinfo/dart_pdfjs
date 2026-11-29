@@ -5,6 +5,9 @@ part of 'evaluator.dart';
 
 // Text extraction: `PartialEvaluator.getTextContent` and `TextState`.
 
+/// `IDENTITY_MATRIX` as doubles.
+const List<double> _identity = <double>[1, 0, 0, 1, 0, 0];
+
 class TextState implements EvaluatorState {
   @override
   Float32List ctm =
@@ -21,10 +24,12 @@ class TextState implements EvaluatorState {
 
   List<double> fontMatrix = List<double>.from(fontIdentityMatrix);
 
-  List<double> textMatrix = IDENTITY_MATRIX.map((n) => n.toDouble()).toList();
+  // Typed, as these are updated for every glyph.
+  Float64List textMatrix =
+      Float64List.fromList(IDENTITY_MATRIX.map((n) => n.toDouble()).toList());
 
-  List<double> textLineMatrix =
-      IDENTITY_MATRIX.map((n) => n.toDouble()).toList();
+  Float64List textLineMatrix =
+      Float64List.fromList(IDENTITY_MATRIX.map((n) => n.toDouble()).toList());
 
   double charSpacing = 0;
 
@@ -74,7 +79,7 @@ class TextState implements EvaluatorState {
 
   void carriageReturn() {
     translateTextLineMatrix(0, -leading);
-    textMatrix = List<double>.from(textLineMatrix);
+    textMatrix = Float64List.fromList(textLineMatrix);
   }
 
   @override
@@ -86,8 +91,8 @@ class TextState implements EvaluatorState {
       ..loadedName = loadedName
       ..font = font
       ..fontMatrix = List<double>.from(fontMatrix)
-      ..textMatrix = List<double>.from(textMatrix)
-      ..textLineMatrix = List<double>.from(textLineMatrix)
+      ..textMatrix = Float64List.fromList(textMatrix)
+      ..textLineMatrix = Float64List.fromList(textLineMatrix)
       ..charSpacing = charSpacing
       ..wordSpacing = wordSpacing
       ..leading = leading
@@ -1002,13 +1007,15 @@ class _TextContentBuilder {
           case OPS.moveText:
             textState.translateTextLineMatrix(
                 _number(args[0]), _number(args[1]));
-            textState.textMatrix = List<double>.from(textState.textLineMatrix);
+            textState.textMatrix =
+                Float64List.fromList(textState.textLineMatrix);
             break;
           case OPS.setLeadingMoveText:
             textState.leading = -_number(args[1]);
             textState.translateTextLineMatrix(
                 _number(args[0]), _number(args[1]));
-            textState.textMatrix = List<double>.from(textState.textLineMatrix);
+            textState.textMatrix =
+                Float64List.fromList(textState.textLineMatrix);
             break;
           case OPS.nextLine:
             textState.carriageReturn();
@@ -1026,10 +1033,8 @@ class _TextContentBuilder {
             textState.wordSpacing = _number(args[0]);
             break;
           case OPS.beginText:
-            textState.textMatrix =
-                IDENTITY_MATRIX.map((n) => n.toDouble()).toList();
-            textState.textLineMatrix =
-                IDENTITY_MATRIX.map((n) => n.toDouble()).toList();
+            textState.textMatrix = Float64List.fromList(_identity);
+            textState.textLineMatrix = Float64List.fromList(_identity);
             break;
           case OPS.showSpacedText:
             if (stateManager.state.font == null) {

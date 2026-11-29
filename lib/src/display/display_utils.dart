@@ -656,6 +656,13 @@ abstract final class FeatureTest {
 
   static bool get isImageDecoderSupported => platform.hasGlobal('ImageDecoder');
 
+  /// The default of the `isImageDecoderSupported` option of `getDocument`
+  /// (generic build of pdf.js): `ImageDecoder` is avoided in Chromium-based
+  /// browsers (`globalThis.chrome`).
+  static bool get defaultUseImageDecoder =>
+      isImageDecoderSupported &&
+      (platformInfo.isFirefox || !platform.hasGlobal('chrome'));
+
   static bool get isFloat16ArraySupported => platform.hasGlobal('Float16Array');
 
   static bool get isSanitizerSupported => platform.hasGlobal('Sanitizer');

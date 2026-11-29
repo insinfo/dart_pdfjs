@@ -25,6 +25,7 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import '../core/fonts.dart' show Glyph;
+import '../core/image_bitmap_web.dart' show isTransferableImage;
 import '../core/primitives.dart';
 
 const String _tagKey = '__dartPdfjsType';
@@ -36,6 +37,20 @@ const String _glyphTag = 'Glyph';
 
 /// Encodes a Dart message so that it can be passed to `postMessage`.
 JSAny? encodeWorkerMessage(Object? value) => _encode(value);
+
+/// The `ImageBitmap`s and `VideoFrame`s of [transfers] (the transfer list of
+/// pdf.js), which `postMessage` must transfer. Buffers are not transferred:
+/// they are copied, which keeps the Dart views on the sending side usable.
+JSArray<JSAny>? workerMessageTransfers(List<dynamic>? transfers) {
+  if (transfers == null) {
+    return null;
+  }
+  final images = <JSAny>[
+    for (final value in transfers)
+      if (isTransferableImage(value)) value as JSAny,
+  ];
+  return images.isEmpty ? null : images.toJS;
+}
 
 /// Decodes a value received from `MessageEvent.data`.
 Object? decodeWorkerMessage(JSAny? value) => _decode(value);
@@ -103,6 +118,11 @@ JSAny? _encode(Object? value) {
       });
     case final Iterable<Object?> list:
       return <JSAny?>[for (final item in list) _encode(item)].toJS;
+  }
+  if (isTransferableImage(value)) {
+    // `ImageBitmap`/`VideoFrame` of the decoded images: cloned or
+    // transferred by `postMessage` itself.
+    return value as JSAny;
   }
   throw ArgumentError.value(
     value,
@@ -219,6 +239,9 @@ Object? _decode(JSAny? value) {
   }
   if (value.instanceOfString('ArrayBuffer')) {
     return (value as JSArrayBuffer).toDart;
+  }
+  if (isTransferableImage(value)) {
+    return value;
   }
   final keys = _keys(object);
   final length = keys.length;

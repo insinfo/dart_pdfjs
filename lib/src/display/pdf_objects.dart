@@ -3,6 +3,9 @@
 
 import 'dart:async';
 
+import 'close_bitmap_stub.dart'
+    if (dart.library.js_interop) 'close_bitmap_web.dart';
+
 class _DataObj {
   final Completer<void> completer = Completer<void>();
   bool resolved = false;
@@ -68,7 +71,7 @@ class PDFObjects {
       final data = obj.data;
       final dynamic bitmap = data is Map ? data['bitmap'] : _bitmapOf(data);
       if (bitmap != null) {
-        bitmap.close();
+        closeBitmap(bitmap as Object);
       }
     }
     _objs.clear();

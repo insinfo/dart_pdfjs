@@ -29,7 +29,7 @@ class JSMessagePortComObj implements ComObj {
   JSMessagePortComObj(this._target, this._post);
 
   final web.EventTarget _target;
-  final void Function(JSAny? message) _post;
+  final void Function(JSAny? message, JSArray<JSAny>? transfer) _post;
   final List<(String, JSFunction)> _listeners = [];
   bool _closed = false;
 
@@ -54,9 +54,10 @@ class JSMessagePortComObj implements ComObj {
   @override
   void postMessage(dynamic data, [List<dynamic>? transfers]) {
     if (_closed) return;
-    // Transfer lists are ignored: buffers are copied, which keeps the Dart
-    // views on the sending side usable.
-    _post(encodeWorkerMessage(data));
+    // Only the decoded images (`ImageBitmap`, `VideoFrame`) of the transfer
+    // list are transferred: buffers are copied, which keeps the Dart views on
+    // the sending side usable.
+    _post(encodeWorkerMessage(data), workerMessageTransfers(transfers));
   }
 
   /// Removes every listener installed through this port.
@@ -74,8 +75,12 @@ class JSMessagePortComObj implements ComObj {
 class WebWorkerHandle {
   WebWorkerHandle(String src, {void Function(Object error)? onError})
       : _worker = web.Worker(src.toJS) {
-    port = JSMessagePortComObj(_worker, (message) {
-      _worker.postMessage(message);
+    port = JSMessagePortComObj(_worker, (message, transfer) {
+      if (transfer == null) {
+        _worker.postMessage(message);
+      } else {
+        _worker.postMessage(message, transfer);
+      }
     });
     _errorListener = ((web.Event event) {
       final message = event.isA<web.ErrorEvent>()
@@ -107,7 +112,13 @@ WebWorkerHandle createWebWorker(
 /// Returns the port of the worker global scope this code runs in.
 JSMessagePortComObj workerGlobalScopePort() {
   final scope = globalContext as web.DedicatedWorkerGlobalScope;
-  return JSMessagePortComObj(scope, (message) => scope.postMessage(message));
+  return JSMessagePortComObj(scope, (message, transfer) {
+    if (transfer == null) {
+      scope.postMessage(message);
+    } else {
+      scope.postMessage(message, transfer);
+    }
+  });
 }
 
 /// Whether this code runs inside a dedicated worker.
