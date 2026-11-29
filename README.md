@@ -1,5 +1,7 @@
 # dart_pdfjs
 
+[![CI](https://github.com/insinfo/dart_pdfjs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/insinfo/dart_pdfjs/actions/workflows/ci.yml)
+
 A pure Dart port of [Mozilla PDF.js](https://github.com/mozilla/pdf.js): the
 PDF parser and renderer, its Web Worker, the DOM layers and annotation editor,
 and the complete viewer application. It targets web applications and uses
