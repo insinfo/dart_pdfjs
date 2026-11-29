@@ -93,9 +93,9 @@ const int _nCount = _vCount * _tCount;
 const int _sCount = _lCount * _nCount;
 
 final Map<int, int> _combiningClass = _parseCcc();
-final Map<int, List<int>> _canonical = <int, List<int>>{};
-final Map<int, List<int>> _compatibility = <int, List<int>>{};
-final bool _decompositionsLoaded = _parseDecompositions();
+// Lazily parsed on first use. Note: not through an `assert`, which is
+// removed in production builds.
+final _Decompositions _decompositions = _parseDecompositions();
 final Map<int, int> _composites = _parseComposites();
 
 Map<int, int> _parseCcc() => <int, int>{
@@ -104,7 +104,14 @@ Map<int, int> _parseCcc() => <int, int>{
             int.parse(entry.substring(entry.indexOf(':') + 1), radix: 16),
     };
 
-bool _parseDecompositions() {
+typedef _Decompositions = ({
+  Map<int, List<int>> canonical,
+  Map<int, List<int>> compatibility,
+});
+
+_Decompositions _parseDecompositions() {
+  final canonical = <int, List<int>>{};
+  final compatibility = <int, List<int>>{};
   for (final entry in decompositionData.split(',')) {
     var separator = entry.indexOf(':');
     final isCompat = separator < 0;
@@ -116,9 +123,9 @@ bool _parseDecompositions() {
       for (final part in entry.substring(separator + 1).split(' '))
         int.parse(part, radix: 16),
     ];
-    (isCompat ? _compatibility : _canonical)[cp] = mapping;
+    (isCompat ? compatibility : canonical)[cp] = mapping;
   }
-  return true;
+  return (canonical: canonical, compatibility: compatibility);
 }
 
 Map<int, int> _parseComposites() => <int, int>{
@@ -149,8 +156,9 @@ void _decompose(int cp, bool compat, List<int> output) {
     }
     return;
   }
-  assert(_decompositionsLoaded);
-  final mapping = (compat ? _compatibility[cp] : null) ?? _canonical[cp];
+  final decompositions = _decompositions;
+  final mapping = (compat ? decompositions.compatibility[cp] : null) ??
+      decompositions.canonical[cp];
   if (mapping == null) {
     output.add(cp);
     return;

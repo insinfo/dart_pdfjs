@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import '../shared/util.dart';
 import 'decode_stream.dart';
 import 'base_stream.dart';
+import 'stream.dart' as pdf_stream;
 
 // dart format off
 // @formatter:off
@@ -31,7 +32,7 @@ final Int32List _distDecode = Int32List.fromList([
   0xb1001, 0xb1801, 0xc2001, 0xc3001, 0xd4001, 0xd6001,
 ]);
 
-final List<dynamic> _fixedLitCodeTab = [
+final _CodeTable _fixedLitCodeTab = _CodeTable(
   // Preserve formatting
   Int32List.fromList([
     // Preserve formatting
@@ -101,9 +102,9 @@ final List<dynamic> _fixedLitCodeTab = [
     0x7010f, 0x8006f, 0x8002f, 0x900bf, 0x8000f, 0x8008f, 0x8004f, 0x900ff,
   ]),
   9,
-];
+);
 
-final List<dynamic> _fixedDistCodeTab = [
+final _CodeTable _fixedDistCodeTab = _CodeTable(
   // Preserve formatting
   Int32List.fromList([
     // Preserve formatting
@@ -113,14 +114,24 @@ final List<dynamic> _fixedDistCodeTab = [
     0x50003, 0x50013, 0x5000b, 0x5001b, 0x50007, 0x50017, 0x5000f, 0x00000,
   ]),
   5,
-];
+);
 // @formatter:on
 // dart format on
+
+/// A Huffman table (`[codes, maxLen]` in pdf.js), typed so that the decoding
+/// loop does not go through dynamic list accesses.
+final class _CodeTable {
+  const _CodeTable(this.codes, this.maxLen);
+
+  final Int32List codes;
+  final int maxLen;
+}
 
 /// Decodificador Flate (Deflate/zlib) para streams PDF.
 class FlateStream extends DecodeStream {
   int _codeSize = 0;
   int _codeBuf = 0;
+  bool _isAsync = DecodeStream.isDecompressionStreamSupported;
 
   FlateStream(BaseStream str, [int? maybeLength])
       : super(maybeLength ?? 0) {
@@ -142,6 +153,58 @@ class FlateStream extends DecodeStream {
     }
   }
 
+  @override
+  Future<Uint8List> getImageData(int length, [dynamic decoderOptions]) async {
+    final data = await asyncGetBytes();
+    if (data.length <= length) {
+      return data;
+    }
+    return Uint8List.sublistView(data, 0, length);
+  }
+
+  /// Decompresses the whole stream, with the browser `DecompressionStream`
+  /// when possible.
+  ///
+  /// Upstream returns `null` when `DecompressionStream` fails (the callers
+  /// then read the stream itself); here the bytes decoded by the Dart decoder
+  /// are returned instead, which is the same data.
+  @override
+  Future<Uint8List> asyncGetBytes() async {
+    final (:decompressed, :compressed) =
+        await asyncGetBytesFromDecompressionStream('deflate');
+    if (decompressed != null) {
+      // Also keep the data for the synchronous readers of this stream: the
+      // underlying stream was entirely consumed above.
+      buffer = decompressed;
+      bufferLength = decompressed.length;
+      isEof = true;
+      return decompressed;
+    }
+    // DecompressionStream failed (for example because there are some extra
+    // bytes after the end of the compressed data), so we fallback to our
+    // decoder.
+    // We already get the bytes from the underlying stream, so we just reuse
+    // them to avoid get them again.
+    _isAsync = false;
+    // Restart the decoding from the beginning of the compressed data.
+    buffer = Uint8List(0);
+    bufferLength = 0;
+    isEof = false;
+    _codeSize = 0;
+    _codeBuf = 0;
+    stream = pdf_stream.Stream(
+      compressed,
+      2, // = header size (see ctor)
+      compressed.length - 2,
+      stream!.dict,
+    );
+    reset();
+    return getBytes();
+  }
+
+  @override
+  bool get isAsync => _isAsync;
+
   int _getBits(int bits) {
     final str = stream!;
     var codeSize = _codeSize;
@@ -159,10 +222,10 @@ class FlateStream extends DecodeStream {
     return b;
   }
 
-  int _getCode(List<dynamic> table) {
+  int _getCode(_CodeTable table) {
     final str = stream!;
-    final codes = table[0] as Int32List;
-    final maxLen = table[1] as int;
+    final codes = table.codes;
+    final maxLen = table.maxLen;
     var codeSize = _codeSize;
     var codeBuf = _codeBuf;
     while (codeSize < maxLen) {
@@ -182,7 +245,7 @@ class FlateStream extends DecodeStream {
     return codeVal;
   }
 
-  List<dynamic> _generateHuffmanTable(List<int> lengths) {
+  _CodeTable _generateHuffmanTable(Uint8List lengths) {
     final n = lengths.length;
     int maxLen = 0;
     for (int i = 0; i < n; ++i) {
@@ -207,7 +270,7 @@ class FlateStream extends DecodeStream {
         }
       }
     }
-    return [codes, maxLen];
+    return _CodeTable(codes, maxLen);
   }
 
   @override
@@ -253,8 +316,8 @@ class FlateStream extends DecodeStream {
       return;
     }
 
-    List<dynamic> litCodeTable;
-    List<dynamic> distCodeTable;
+    _CodeTable litCodeTable;
+    _CodeTable distCodeTable;
 
     if (hdr == 1) {
       litCodeTable = _fixedLitCodeTab;
@@ -267,8 +330,7 @@ class FlateStream extends DecodeStream {
       for (int i = 0; i < numCodeLenCodes; ++i) {
         codeLenCodeLengths[_codeLenCodeMap[i]] = _getBits(3);
       }
-      final codeLenCodeTab = _generateHuffmanTable(
-          codeLenCodeLengths.toList());
+      final codeLenCodeTab = _generateHuffmanTable(codeLenCodeLengths);
       int len = 0, i = 0;
       final codes = numLitCodes + numDistCodes;
       final codeLengths = Uint8List(codes);
@@ -291,9 +353,9 @@ class FlateStream extends DecodeStream {
         }
       }
       litCodeTable = _generateHuffmanTable(
-          codeLengths.sublist(0, numLitCodes).toList());
+          Uint8List.sublistView(codeLengths, 0, numLitCodes));
       distCodeTable = _generateHuffmanTable(
-          codeLengths.sublist(numLitCodes, codes).toList());
+          Uint8List.sublistView(codeLengths, numLitCodes, codes));
     } else {
       throw FormatError('Unknown block type in flate stream');
     }

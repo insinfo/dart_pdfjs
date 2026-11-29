@@ -501,13 +501,15 @@ class CMapFactory {
     if (encoding is Name) {
       return _createBuiltInCMap(encoding.name, fetchBuiltInCMap);
     } else if (encoding is BaseStream) {
-      // isAsync in dart translates differently, typically BaseStream has its own async loading
-      if (encoding.isAsync) {
-         throw UnimplementedError('encoding.isAsync not supported yet');
+      var cMapStream = encoding;
+      if (cMapStream.isAsync) {
+        final bytes = await cMapStream.asyncGetBytes();
+        cMapStream =
+            pdf_stream.Stream(bytes, 0, bytes.length, encoding.dict);
       }
       final parsedCMap = await _parseCMap(
         CMap(),
-        Lexer(encoding),
+        Lexer(cMapStream),
         fetchBuiltInCMap,
         useCMap
       );

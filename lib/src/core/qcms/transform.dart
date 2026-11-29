@@ -142,16 +142,16 @@ abstract class QcmsTransform {
   /// Converts the pixel at [srcOffset] of [src] (u8 values) into the RGB
   /// values at [destOffset] of [dest].
   void convertPixel(
-      List<int> src, int srcOffset, Uint8List dest, int destOffset);
+      Uint8List src, int srcOffset, Uint8List dest, int destOffset);
 
   /// qcms `qcms_convert_one`.
   void convertOne(int v, Uint8List dest, int destOffset) {
-    convertPixel(<int>[v], 0, dest, destOffset);
+    convertPixel(Uint8List.fromList([v]), 0, dest, destOffset);
   }
 
   /// qcms `qcms_convert_three`.
   void convertThree(int v1, int v2, int v3, Uint8List dest, int destOffset) {
-    convertPixel(<int>[v1, v2, v3], 0, dest, destOffset);
+    convertPixel(Uint8List.fromList([v1, v2, v3]), 0, dest, destOffset);
   }
 
   /// qcms `qcms_convert_four`.
@@ -163,7 +163,7 @@ abstract class QcmsTransform {
     Uint8List dest,
     int destOffset,
   ) {
-    convertPixel(<int>[v1, v2, v3, v4], 0, dest, destOffset);
+    convertPixel(Uint8List.fromList([v1, v2, v3, v4]), 0, dest, destOffset);
   }
 
   /// Converts [count] pixels of [src] starting at [srcOffset] (qcms
@@ -181,8 +181,10 @@ abstract class QcmsTransform {
   }) {
     final n = inputChannels;
     final stride = 3 + alpha01;
+    // u8 values: a typed source keeps the per-pixel accesses monomorphic.
+    final bytes = src is Uint8List ? src : Uint8List.fromList(src);
     for (var i = 0; i < count; i++) {
-      convertPixel(src, srcOffset, dest, destOffset);
+      convertPixel(bytes, srcOffset, dest, destOffset);
       if (alpha01 != 0 && addAlpha) {
         dest[destOffset + 3] = 255;
       }
@@ -208,7 +210,7 @@ class _GrayTransform extends QcmsTransform {
 
   @override
   void convertPixel(
-    List<int> src,
+    Uint8List src,
     int srcOffset,
     Uint8List dest,
     int destOffset,
@@ -268,7 +270,7 @@ class _MatrixTransform extends QcmsTransform {
 
   @override
   void convertPixel(
-    List<int> src,
+    Uint8List src,
     int srcOffset,
     Uint8List dest,
     int destOffset,
@@ -448,7 +450,7 @@ class _ClutRgbTransform extends QcmsTransform {
 
   @override
   void convertPixel(
-    List<int> src,
+    Uint8List src,
     int srcOffset,
     Uint8List dest,
     int destOffset,
@@ -486,7 +488,7 @@ class _ClutCmykTransform extends QcmsTransform {
 
   @override
   void convertPixel(
-    List<int> src,
+    Uint8List src,
     int srcOffset,
     Uint8List dest,
     int destOffset,

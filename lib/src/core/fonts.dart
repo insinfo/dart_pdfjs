@@ -12,6 +12,7 @@ import 'cff_font.dart';
 import 'cff_parser.dart';
 import 'cmap.dart';
 import 'encodings.dart';
+import 'font_substitutions.dart' show FontSubstitutionInfo;
 import 'font_renderer.dart' show CompiledFont, FontRendererFactory;
 import 'fonts_utils.dart';
 import 'glyf.dart' show GlyfTable;
@@ -2889,7 +2890,12 @@ class Font {
     String? subtype = props['subtype'] as String?;
     this.type = type;
     this.subtype = subtype;
-    this.systemFontInfo = props['systemFontInfo'];
+    // Upstream keeps a plain object; `getFontSubstitution` returns a typed
+    // `FontSubstitutionInfo`, which the worker codec cannot send.
+    final substitution = props['systemFontInfo'];
+    this.systemFontInfo = substitution is FontSubstitutionInfo
+        ? substitution.toMap()
+        : substitution;
 
     final matches = RegExp(r'^InvalidPDFjsFont_(.*)_\d+$').firstMatch(name);
     isInvalidPDFjsFont = matches != null;

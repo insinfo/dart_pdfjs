@@ -578,7 +578,7 @@ PDFFunctionEvaluator _buildPostScriptEvaluator(
             if (a is bool) {
               stack.add(!a);
             } else if (a is num) {
-              stack.add((~(a.toInt())).toDouble());
+              stack.add((~(a.toInt())).toSigned(32).toDouble()); // JS int32 `~`
             }
             break;
           case 'and':

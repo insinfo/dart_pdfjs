@@ -41,15 +41,78 @@ JSAny? encodeWorkerMessage(Object? value) => _encode(value);
 Object? decodeWorkerMessage(JSAny? value) => _decode(value);
 
 JSAny? _encode(Object? value) {
+  // The most frequent kinds first: plain values, lists and maps (typed data
+  // must be tested before `Iterable`).
   switch (value) {
     case null:
       return null;
-    case final bool b:
-      return b.toJS;
     case final num n:
       return n.toJS;
     case final String s:
       return s.toJS;
+    case final bool b:
+      return b.toJS;
+    case final Glyph glyph:
+      // `category` is purposely non-serializable, as in pdf.js.
+      final object = JSObject();
+      object.setProperty(_tagKey.toJS, _glyphTag.toJS);
+      object.setProperty('originalCharCode'.toJS, glyph.originalCharCode.toJS);
+      object.setProperty('fontChar'.toJS, glyph.fontChar.toJS);
+      object.setProperty('unicode'.toJS, glyph.unicode.toJS);
+      object.setProperty('accent'.toJS, _encode(glyph.accent));
+      object.setProperty('width'.toJS, glyph.width.toJS);
+      object.setProperty('vmetric'.toJS, _encode(glyph.vmetric));
+      object.setProperty('operatorListId'.toJS, _encode(glyph.operatorListId));
+      object.setProperty('isSpace'.toJS, glyph.isSpace.toJS);
+      object.setProperty('isInFont'.toJS, glyph.isInFont.toJS);
+      return object;
+    case final TypedData data:
+      return _encodeTypedData(data);
+    case final List<Object?> list:
+      final length = list.length;
+      final array = JSArray<JSAny?>.withLength(length);
+      for (var i = 0; i < length; i++) {
+        array[i] = _encode(list[i]);
+      }
+      return array;
+    case final Map<Object?, Object?> map:
+      if (map.keys.every((key) => key is String)) {
+        final object = JSObject();
+        map.forEach((key, entry) {
+          object.setProperty((key! as String).toJS, _encode(entry));
+        });
+        return object;
+      }
+      return _object({
+        _tagKey: _mapTag,
+        'entries': [
+          for (final entry in map.entries) [entry.key, entry.value],
+        ],
+      });
+    case final Ref ref:
+      return _object({_tagKey: _refTag, 'num': ref.num, 'gen': ref.gen});
+    case final Name name:
+      return _object({_tagKey: _nameTag, 'name': name.name});
+    case final ByteBuffer v:
+      return v.toJS;
+    case final DateTime date:
+      return _object({
+        _tagKey: _dateTag,
+        'ms': date.millisecondsSinceEpoch,
+        'utc': date.isUtc,
+      });
+    case final Iterable<Object?> list:
+      return <JSAny?>[for (final item in list) _encode(item)].toJS;
+  }
+  throw ArgumentError.value(
+    value,
+    'value',
+    'Cannot send ${value.runtimeType} through the PDF worker',
+  );
+}
+
+JSAny _encodeTypedData(TypedData data) {
+  switch (data) {
     case final Uint8List v:
       return v.toJS;
     case final Uint8ClampedList v:
@@ -70,49 +133,11 @@ JSAny? _encode(Object? value) {
       return v.toJS;
     case final ByteData v:
       return v.toJS;
-    case final ByteBuffer v:
-      return v.toJS;
-    case final Ref ref:
-      return _object({_tagKey: _refTag, 'num': ref.num, 'gen': ref.gen});
-    case final Name name:
-      return _object({_tagKey: _nameTag, 'name': name.name});
-    case final Glyph glyph:
-      // `category` is purposely non-serializable, as in pdf.js.
-      return _object({
-        _tagKey: _glyphTag,
-        'originalCharCode': glyph.originalCharCode,
-        'fontChar': glyph.fontChar,
-        'unicode': glyph.unicode,
-        'accent': glyph.accent,
-        'width': glyph.width,
-        'vmetric': glyph.vmetric,
-        'operatorListId': glyph.operatorListId,
-        'isSpace': glyph.isSpace,
-        'isInFont': glyph.isInFont,
-      });
-    case final DateTime date:
-      return _object({
-        _tagKey: _dateTag,
-        'ms': date.millisecondsSinceEpoch,
-        'utc': date.isUtc,
-      });
-    case final Iterable<Object?> list:
-      return <JSAny?>[for (final item in list) _encode(item)].toJS;
-    case final Map<Object?, Object?> map:
-      if (map.keys.every((key) => key is String)) {
-        return _object(map.cast<String, Object?>());
-      }
-      return _object({
-        _tagKey: _mapTag,
-        'entries': [
-          for (final entry in map.entries) [entry.key, entry.value],
-        ],
-      });
   }
   throw ArgumentError.value(
-    value,
+    data,
     'value',
-    'Cannot send ${value.runtimeType} through the PDF worker',
+    'Cannot send ${data.runtimeType} through the PDF worker',
   );
 }
 
@@ -128,76 +153,106 @@ Object? _decode(JSAny? value) {
   if (value == null || value.isUndefinedOrNull) {
     return null;
   }
-  if (value.typeofEquals('boolean')) {
-    return (value as JSBoolean).toDart;
-  }
   if (value.typeofEquals('number')) {
     return _number((value as JSNumber).toDartDouble);
   }
   if (value.typeofEquals('string')) {
     return (value as JSString).toDart;
   }
-  if (value.isA<JSArray<JSAny?>>()) {
-    return <dynamic>[
-      for (final item in (value as JSArray<JSAny?>).toDart) _decode(item),
-    ];
+  if (value.typeofEquals('boolean')) {
+    return (value as JSBoolean).toDart;
   }
-  if (value.isA<JSUint8Array>()) return (value as JSUint8Array).toDart;
-  if (value.isA<JSUint8ClampedArray>()) {
-    return (value as JSUint8ClampedArray).toDart;
+  if (!value.typeofEquals('object')) {
+    throw ArgumentError('Unsupported value received from the PDF worker');
   }
-  if (value.isA<JSInt8Array>()) return (value as JSInt8Array).toDart;
-  if (value.isA<JSUint16Array>()) return (value as JSUint16Array).toDart;
-  if (value.isA<JSInt16Array>()) return (value as JSInt16Array).toDart;
-  if (value.isA<JSUint32Array>()) return (value as JSUint32Array).toDart;
-  if (value.isA<JSInt32Array>()) return (value as JSInt32Array).toDart;
-  if (value.isA<JSFloat32Array>()) return (value as JSFloat32Array).toDart;
-  if (value.isA<JSFloat64Array>()) return (value as JSFloat64Array).toDart;
-  if (value.isA<JSDataView>()) return (value as JSDataView).toDart;
-  if (value.isA<JSArrayBuffer>()) return (value as JSArrayBuffer).toDart;
-  if (value.typeofEquals('object')) {
-    final object = value as JSObject;
-    final keys = _objectKeys(object);
-    final tag = object.getProperty<JSAny?>(_tagKey.toJS);
-    if (tag != null && tag.typeofEquals('string')) {
-      switch ((tag as JSString).toDart) {
-        case _mapTag:
-          final entries = _decode(object.getProperty('entries'.toJS));
-          return <dynamic, dynamic>{
-            for (final entry in entries! as List<dynamic>)
-              (entry as List<dynamic>)[0]: entry[1],
-          };
-        case _refTag:
-          return Ref.get(
-            _decode(object.getProperty('num'.toJS))! as int,
-            _decode(object.getProperty('gen'.toJS))! as int,
-          );
-        case _nameTag:
-          return Name.get(_decode(object.getProperty('name'.toJS)));
-        case _glyphTag:
-          Object? field(String name) => _decode(object.getProperty(name.toJS));
-          return Glyph(
-            field('originalCharCode')! as int,
-            field('fontChar')! as String,
-            field('unicode')! as String,
-            field('accent'),
-            field('width')! as num,
-            field('vmetric'),
-            field('operatorListId'),
-            field('isSpace') == true,
-            field('isInFont') == true,
-          );
-        case _dateTag:
-          final ms = _decode(object.getProperty('ms'.toJS))! as num;
-          return DateTime.fromMillisecondsSinceEpoch(
-            ms.toInt(),
-            isUtc: _decode(object.getProperty('utc'.toJS)) == true,
-          );
-      }
+  if (_isArray(value)) {
+    final array = value as JSArray<JSAny?>;
+    final length = array.length;
+    final list = List<dynamic>.filled(length, null, growable: true);
+    for (var i = 0; i < length; i++) {
+      list[i] = _decode(array[i]);
     }
-    return <String, dynamic>{
-      for (final key in keys) key: _decode(object.getProperty(key.toJS)),
-    };
+    return list;
+  }
+  // A single `ArrayBuffer.isView` test instead of one `instanceof` per typed
+  // array kind: most of the values are plain objects.
+  if (_isView(value)) {
+    return _decodeView(value as JSObject);
+  }
+  final object = value as JSObject;
+  final tag = object.getProperty<JSAny?>(_tagKey.toJS);
+  if (tag != null && tag.typeofEquals('string')) {
+    switch ((tag as JSString).toDart) {
+      case _mapTag:
+        final entries = _decode(object.getProperty('entries'.toJS));
+        return <dynamic, dynamic>{
+          for (final entry in entries! as List<dynamic>)
+            (entry as List<dynamic>)[0]: entry[1],
+        };
+      case _refTag:
+        return Ref.get(
+          _decode(object.getProperty('num'.toJS))! as int,
+          _decode(object.getProperty('gen'.toJS))! as int,
+        );
+      case _nameTag:
+        return Name.get(_decode(object.getProperty('name'.toJS)));
+      case _glyphTag:
+        Object? field(String name) => _decode(object.getProperty(name.toJS));
+        return Glyph(
+          field('originalCharCode')! as int,
+          field('fontChar')! as String,
+          field('unicode')! as String,
+          field('accent'),
+          field('width')! as num,
+          field('vmetric'),
+          field('operatorListId'),
+          field('isSpace') == true,
+          field('isInFont') == true,
+        );
+      case _dateTag:
+        final ms = _decode(object.getProperty('ms'.toJS))! as num;
+        return DateTime.fromMillisecondsSinceEpoch(
+          ms.toInt(),
+          isUtc: _decode(object.getProperty('utc'.toJS)) == true,
+        );
+    }
+  }
+  if (value.instanceOfString('ArrayBuffer')) {
+    return (value as JSArrayBuffer).toDart;
+  }
+  final keys = _keys(object);
+  final length = keys.length;
+  final map = <String, dynamic>{};
+  for (var i = 0; i < length; i++) {
+    final key = keys[i];
+    map[key.toDart] = _decode(object.getProperty(key));
+  }
+  return map;
+}
+
+Object _decodeView(JSObject view) {
+  final constructor = view.getProperty<JSObject>('constructor'.toJS);
+  switch (constructor.getProperty<JSString>('name'.toJS).toDart) {
+    case 'Uint8Array':
+      return (view as JSUint8Array).toDart;
+    case 'Uint8ClampedArray':
+      return (view as JSUint8ClampedArray).toDart;
+    case 'Int8Array':
+      return (view as JSInt8Array).toDart;
+    case 'Uint16Array':
+      return (view as JSUint16Array).toDart;
+    case 'Int16Array':
+      return (view as JSInt16Array).toDart;
+    case 'Uint32Array':
+      return (view as JSUint32Array).toDart;
+    case 'Int32Array':
+      return (view as JSInt32Array).toDart;
+    case 'Float32Array':
+      return (view as JSFloat32Array).toDart;
+    case 'Float64Array':
+      return (view as JSFloat64Array).toDart;
+    case 'DataView':
+      return (view as JSDataView).toDart;
   }
   throw ArgumentError('Unsupported value received from the PDF worker');
 }
@@ -215,6 +270,8 @@ num _number(double value) {
 @JS('Object.keys')
 external JSArray<JSString> _keys(JSObject object);
 
-List<String> _objectKeys(JSObject object) => [
-      for (final key in _keys(object).toDart) key.toDart,
-    ];
+@JS('Array.isArray')
+external bool _isArray(JSAny value);
+
+@JS('ArrayBuffer.isView')
+external bool _isView(JSAny value);

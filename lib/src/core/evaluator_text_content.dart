@@ -297,14 +297,11 @@ class _TextContentBuilder {
     // 9.4.4 Text Space Details
     final font = textState.pdfFont;
     final fontSize = textState.fontSize.toDouble();
-    final tsm = <double>[
-      fontSize * textState.textHScale,
-      0,
-      0,
-      fontSize,
-      0,
-      textState.textRise,
-    ];
+    // tsm = [fontSize * textHScale, 0, 0, fontSize, 0, textRise]
+    final s0 = fontSize * textState.textHScale;
+    const s1 = 0.0, s2 = 0.0, s4 = 0.0;
+    var s3 = fontSize;
+    final s5 = textState.textRise.toDouble();
 
     if (font != null &&
         font.isType3Font &&
@@ -313,14 +310,31 @@ class _TextContentBuilder {
       final bbox = _toDoubles(font.bbox is List ? font.bbox as List : const []);
       final glyphHeight = bbox.length >= 4 ? bbox[3] - bbox[1] : 0.0;
       if (glyphHeight > 0) {
-        tsm[3] *= glyphHeight * textState.fontMatrix[3];
+        s3 *= glyphHeight * textState.fontMatrix[3];
       }
     }
 
-    return Util.transform(
-      textState.ctm,
-      Util.transform(textState.textMatrix, tsm),
-    );
+    // `Util.transform(ctm, Util.transform(textMatrix, tsm))`, computed with
+    // the same operations but without the intermediate lists (this code is
+    // hot).
+    final m = textState.textMatrix;
+    final m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
+    final t0 = m0 * s0 + m2 * s1;
+    final t1 = m1 * s0 + m3 * s1;
+    final t2 = m0 * s2 + m2 * s3;
+    final t3 = m1 * s2 + m3 * s3;
+    final t4 = m0 * s4 + m2 * s5 + m4;
+    final t5 = m1 * s4 + m3 * s5 + m5;
+    final c = textState.ctm;
+    final c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5];
+    return <double>[
+      c0 * t0 + c2 * t1,
+      c1 * t0 + c3 * t1,
+      c0 * t2 + c2 * t3,
+      c1 * t2 + c3 * t3,
+      c0 * t4 + c2 * t5 + c4,
+      c1 * t4 + c3 * t5 + c5,
+    ];
   }
 
   _TextContentItem ensureTextContentItem() {
@@ -340,9 +354,9 @@ class _TextContentBuilder {
       _styles[loadedName] = style;
       final systemFontInfo = font?.systemFontInfo;
       if (evaluator.options['fontExtraProperties'] == true &&
-          systemFontInfo is FontSubstitutionInfo) {
-        style['fontSubstitution'] = systemFontInfo.css;
-        style['fontSubstitutionLoadedName'] = systemFontInfo.loadedName;
+          systemFontInfo is Map) {
+        style['fontSubstitution'] = systemFontInfo['css'];
+        style['fontSubstitutionLoadedName'] = systemFontInfo['loadedName'];
       }
     }
     textContentItem.fontName = loadedName;
@@ -1136,8 +1150,7 @@ class _TextContentBuilder {
 
               final gStateFont = gState.get('Font');
               if (gStateFont == null) {
-                emptyGStateCache.set(name,
-                    gState.objId, true);
+                emptyGStateCache.set(name, gState.objId, true);
               } else {
                 flushTextContentItem();
 
@@ -1209,8 +1222,10 @@ class _TextContentBuilder {
             break;
         } // switch
         if (sink != null && _items.length >= _sinkDesiredSize()) {
-          // Wait for ready, if we reach highWaterMark.
-          await Future<void>.delayed(Duration.zero);
+          // Wait for ready, if we reach highWaterMark (`next(deferred)`
+          // upstream: enqueue the batch, then wait for `sink.ready`).
+          enqueueChunk(/* batch = */ true);
+          await _readyOf(sink);
           resume();
         }
       } // while
@@ -1336,4 +1351,23 @@ class _TextContentSinkWrapper {
   }
 
   dynamic get desiredSize => sink.desiredSize ?? 0;
+
+  /// The `ready` promise of the sink (resolved at once for the sinks without
+  /// one).
+  Future<void> get ready => _readyOf(sink);
+}
+
+/// The `ready` promise of [sink], or a resolved future for the sinks without
+/// backpressure.
+Future<void> _readyOf(dynamic sink) {
+  final dynamic target = sink;
+  try {
+    final dynamic value = target.ready;
+    if (value is Future) {
+      return value.then((_) {});
+    }
+  } on NoSuchMethodError {
+    // A sink without backpressure.
+  }
+  return Future<void>.value();
 }

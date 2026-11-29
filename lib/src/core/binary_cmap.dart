@@ -66,7 +66,10 @@ class BinaryCMapStream extends pdf_stream.Stream {
 
   int readSigned() {
     final n = readNumber();
-    return (n & 1) != 0 ? ~(n >>> 1) : n >>> 1;
+    // `~(n >>> 1)` upstream: a signed result. `~` of dart2js returns an
+    // unsigned 32-bit value, hence the arithmetic form (same on all
+    // platforms).
+    return (n & 1) != 0 ? -(n >>> 1) - 1 : n >>> 1;
   }
 
   void readHex(Uint8List numList, int size) {

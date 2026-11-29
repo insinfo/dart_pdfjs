@@ -136,7 +136,8 @@ abstract final class PostScriptInterpreter {
         return _unaryNumber(stack, (a) => a);
       case TOKEN.not:
         final value = _pop(stack);
-        return _push(stack, value is bool ? !value : ~_integer(value));
+        return _push(
+            stack, value is bool ? !value : (~_integer(value)).toSigned(32));
       case TOKEN.sqrt:
         return _unaryNumber(stack, math.sqrt);
       case TOKEN.sin:

@@ -582,13 +582,19 @@ class PdfJsUtil {
 
   /// Concatenates two transformation matrices.
   static List<double> transform(List<double> m1, List<double> m2) {
+    // Each element is read once (the lists may be of different kinds, whose
+    // accesses are polymorphic in JavaScript).
+    final a0 = m1[0], a1 = m1[1], a2 = m1[2], a3 = m1[3], a4 = m1[4];
+    final a5 = m1[5];
+    final b0 = m2[0], b1 = m2[1], b2 = m2[2], b3 = m2[3], b4 = m2[4];
+    final b5 = m2[5];
     return [
-      m1[0] * m2[0] + m1[2] * m2[1],
-      m1[1] * m2[0] + m1[3] * m2[1],
-      m1[0] * m2[2] + m1[2] * m2[3],
-      m1[1] * m2[2] + m1[3] * m2[3],
-      m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
-      m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+      a0 * b0 + a2 * b1,
+      a1 * b0 + a3 * b1,
+      a0 * b2 + a2 * b3,
+      a1 * b2 + a3 * b3,
+      a0 * b4 + a2 * b5 + a4,
+      a1 * b4 + a3 * b5 + a5,
     ];
   }
 
@@ -995,13 +1001,19 @@ class Util {
   }
 
   static List<double> transform(List<num> m1, List<num> m2) {
+    // Each element is read once (the lists may be of different kinds, whose
+    // accesses are polymorphic in JavaScript).
+    final a0 = m1[0], a1 = m1[1], a2 = m1[2], a3 = m1[3], a4 = m1[4];
+    final a5 = m1[5];
+    final b0 = m2[0], b1 = m2[1], b2 = m2[2], b3 = m2[3], b4 = m2[4];
+    final b5 = m2[5];
     return [
-      (m1[0] * m2[0] + m1[2] * m2[1]).toDouble(),
-      (m1[1] * m2[0] + m1[3] * m2[1]).toDouble(),
-      (m1[0] * m2[2] + m1[2] * m2[3]).toDouble(),
-      (m1[1] * m2[2] + m1[3] * m2[3]).toDouble(),
-      (m1[0] * m2[4] + m1[2] * m2[5] + m1[4]).toDouble(),
-      (m1[1] * m2[4] + m1[3] * m2[5] + m1[5]).toDouble(),
+      (a0 * b0 + a2 * b1).toDouble(),
+      (a1 * b0 + a3 * b1).toDouble(),
+      (a0 * b2 + a2 * b3).toDouble(),
+      (a1 * b2 + a3 * b3).toDouble(),
+      (a0 * b4 + a2 * b5 + a4).toDouble(),
+      (a1 * b4 + a3 * b5 + a5).toDouble(),
     ];
   }
 

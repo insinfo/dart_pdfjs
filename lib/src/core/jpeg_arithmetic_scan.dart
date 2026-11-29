@@ -126,7 +126,11 @@ extension _ArithmeticScans on _Decoder {
         throw const JpegDecodeException(
             'The scan uses a quantisation table the file never defined.');
       }
-      _coefficients.fillRange(0, 64, 0);
+      // A plain loop: `fillRange` on typed lists is slow in JavaScript.
+      final coefficients = _coefficients;
+      for (var i = 0; i < 64; i++) {
+        coefficients[i] = 0;
+      }
       _coefficients[0] = entropy.decodeDcDifference(ci, component.dcTable);
       entropy.decodeAcCoefficients(
           component.acTable, _coefficients, 0, 1, 63, 0, _zigZag);

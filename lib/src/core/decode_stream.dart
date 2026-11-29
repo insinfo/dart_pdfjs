@@ -3,6 +3,8 @@
 
 import 'dart:typed_data';
 import 'base_stream.dart';
+import 'decompression_stream_stub.dart'
+    if (dart.library.js_interop) 'decompression_stream_web.dart' as platform;
 import 'stream.dart';
 
 final Uint8List _emptyBuffer = Uint8List(0);
@@ -78,6 +80,29 @@ class DecodeStream extends BaseStream {
 
     pos = end;
     return buffer.sublist(p, end);
+  }
+
+  /// Whether [asyncGetBytesFromDecompressionStream] can use the browser
+  /// `DecompressionStream`; without it (outside the browsers) the streams
+  /// are decoded synchronously by the Dart decoders.
+  static bool get isDecompressionStreamSupported => platform.isSupported;
+
+  /// Decompresses the whole underlying stream with the browser
+  /// `DecompressionStream` of the given [name] ("deflate", "brotli").
+  ///
+  /// `decompressed` is `null` when the API isn't available (outside the
+  /// browsers) or the decompression failed; `compressed` holds the bytes of
+  /// the underlying stream in both cases.
+  Future<({Uint8List? decompressed, Uint8List compressed})>
+      asyncGetBytesFromDecompressionStream(String name) async {
+    final source = stream!;
+    source.reset();
+    final bytes =
+        source.isAsync ? await source.asyncGetBytes() : source.getBytes();
+    return (
+      decompressed: await platform.decompress(bytes, name),
+      compressed: bytes,
+    );
   }
 
   /// Subclasses devem sobrescrever para decodificar dados.

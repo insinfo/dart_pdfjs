@@ -29,6 +29,20 @@ void resizeRgbImage(
   for (var i = 0; i < w2; i++) {
     xScaled[i] = (i * xRatio).floor() * components;
   }
+  if (src is Uint8List) {
+    // Same loop on a typed source (monomorphic indexing in JavaScript).
+    for (var i = 0; i < h2; i++) {
+      final py = (i * yRatio).floor() * w1Scanline;
+      for (var j = 0; j < w2; j++) {
+        var oldIndex = py + xScaled[j];
+        dest[newIndex++] = src[oldIndex++];
+        dest[newIndex++] = src[oldIndex++];
+        dest[newIndex++] = src[oldIndex++];
+        newIndex += alpha01;
+      }
+    }
+    return;
+  }
   for (var i = 0; i < h2; i++) {
     final py = (i * yRatio).floor() * w1Scanline;
     for (var j = 0; j < w2; j++) {
@@ -60,6 +74,22 @@ void resizeRgbaImage(
   for (var i = 0; i < w2; i++) {
     xScaled[i] = (i * xRatio).floor() * components;
   }
+  if (src is Uint8List) {
+    // Same loop on a typed source (monomorphic indexing in JavaScript).
+    for (var i = 0; i < h2; i++) {
+      final row = (i * yRatio).floor() * w1Scanline;
+      for (var j = 0; j < w2; j++) {
+        final oldIndex = row + xScaled[j];
+        dest[newIndex++] = src[oldIndex];
+        dest[newIndex++] = src[oldIndex + 1];
+        dest[newIndex++] = src[oldIndex + 2];
+        if (alpha01 == 1) {
+          newIndex++;
+        }
+      }
+    }
+    return;
+  }
   for (var i = 0; i < h2; i++) {
     final row = (i * yRatio).floor() * w1Scanline;
     for (var j = 0; j < w2; j++) {
@@ -76,6 +106,16 @@ void resizeRgbaImage(
 
 void copyRgbaImage(List<int> src, Uint8List dest, int alpha01) {
   var j = 0;
+  if (src is Uint8List) {
+    final length = src.length;
+    for (var i = 0; i < length; i += 4) {
+      dest[j++] = src[i];
+      dest[j++] = src[i + 1];
+      dest[j++] = src[i + 2];
+      j += alpha01;
+    }
+    return;
+  }
   for (var i = 0; i < src.length; i += 4) {
     dest[j++] = src[i];
     dest[j++] = src[i + 1];
@@ -161,7 +201,8 @@ abstract class ColorSpace {
     final needsResizing = originalHeight != height || originalWidth != width;
 
     if (isPassthrough(bpc)) {
-      rgbBuf = Uint8List.fromList(comps.cast<int>());
+      // Upstream uses `comps` as is (it is only read).
+      rgbBuf = comps is Uint8List ? comps : Uint8List.fromList(comps.cast<int>());
     } else if (numComps == 1 &&
         count > numComponentColors &&
         name != 'DeviceGray' &&
@@ -170,7 +211,26 @@ abstract class ColorSpace {
       final colorMap = Uint8List(numComponentColors * 3);
       getRgbBuffer(allColors, 0, numComponentColors, colorMap, 0, bpc, 0);
 
-      if (!needsResizing) {
+      if (!needsResizing && comps is Uint8List) {
+        // Same loop on typed components (monomorphic indexing in JavaScript).
+        var destPos = 0;
+        for (var i = 0; i < count; i++) {
+          final key = comps[i] * 3;
+          dest[destPos++] = colorMap[key];
+          dest[destPos++] = colorMap[key + 1];
+          dest[destPos++] = colorMap[key + 2];
+          destPos += alpha01;
+        }
+      } else if (comps is Uint8List) {
+        rgbBuf = Uint8List(count * 3);
+        var rgbPos = 0;
+        for (var i = 0; i < count; i++) {
+          final key = comps[i] * 3;
+          rgbBuf[rgbPos++] = colorMap[key];
+          rgbBuf[rgbPos++] = colorMap[key + 1];
+          rgbBuf[rgbPos++] = colorMap[key + 2];
+        }
+      } else if (!needsResizing) {
         var destPos = 0;
         for (var i = 0; i < count; i++) {
           final key = comps[i].toInt() * 3;
@@ -210,10 +270,12 @@ abstract class ColorSpace {
       } else {
         var destPos = 0;
         var rgbPos = 0;
-        for (var i = 0; i < width * actualHeight; i++) {
-          dest[destPos++] = rgbBuf[rgbPos++];
-          dest[destPos++] = rgbBuf[rgbPos++];
-          dest[destPos++] = rgbBuf[rgbPos++];
+        final buffer = rgbBuf;
+        final pixels = width * actualHeight;
+        for (var i = 0; i < pixels; i++) {
+          dest[destPos++] = buffer[rgbPos++];
+          dest[destPos++] = buffer[rgbPos++];
+          dest[destPos++] = buffer[rgbPos++];
           destPos += alpha01;
         }
       }
@@ -360,6 +422,16 @@ class IndexedCS extends ColorSpace {
   ) {
     final numComps = base.numComps!;
     final outputDelta = base.getOutputLength(numComps, alpha01);
+    if (src is Uint8List) {
+      // Integer components: `round` and the lower clamp are no-ops.
+      for (var i = 0; i < count; i++) {
+        final index = src[srcOffset++];
+        final lookupPos = (index > highVal ? highVal : index) * numComps;
+        base.getRgbBuffer(lookup, lookupPos, 1, dest, destOffset, 8, alpha01);
+        destOffset += outputDelta;
+      }
+      return;
+    }
     for (var i = 0; i < count; i++) {
       final lookupPos =
           mathClamp(src[srcOffset++].round(), 0, highVal).toInt() * numComps;
@@ -411,6 +483,16 @@ class DeviceGrayCS extends ColorSpace {
     final scale = 255 / ((1 << bits) - 1);
     var j = srcOffset;
     var q = destOffset;
+    if (src is Uint8List) {
+      for (var i = 0; i < count; i++) {
+        final c = jsToUint8Clamped(scale * src[j++]);
+        dest[q++] = c;
+        dest[q++] = c;
+        dest[q++] = c;
+        q += alpha01;
+      }
+      return;
+    }
     for (var i = 0; i < count; i++) {
       final c = (scale * src[j++]).toUint8Clamped();
       dest[q++] = c;
@@ -450,7 +532,7 @@ class DeviceRgbCS extends ColorSpace {
       dest.setRange(
         destOffset,
         destOffset + count * 3,
-        src.cast<int>(),
+        src is Uint8List ? src : src.cast<int>(),
         srcOffset,
       );
       return;
@@ -458,6 +540,24 @@ class DeviceRgbCS extends ColorSpace {
     final scale = 255 / ((1 << bits) - 1);
     var j = srcOffset;
     var q = destOffset;
+    if (src is Uint8List) {
+      if (bits == 8) {
+        for (var i = 0; i < count; i++) {
+          dest[q++] = src[j++];
+          dest[q++] = src[j++];
+          dest[q++] = src[j++];
+          q += alpha01;
+        }
+        return;
+      }
+      for (var i = 0; i < count; i++) {
+        dest[q++] = jsToUint8Clamped(scale * src[j++]);
+        dest[q++] = jsToUint8Clamped(scale * src[j++]);
+        dest[q++] = jsToUint8Clamped(scale * src[j++]);
+        q += alpha01;
+      }
+      return;
+    }
     for (var i = 0; i < count; i++) {
       dest[q++] = (scale * src[j++]).toUint8Clamped();
       dest[q++] = (scale * src[j++]).toUint8Clamped();
@@ -496,11 +596,12 @@ class DeviceRgbaCS extends ColorSpace {
     List<num> comps,
     int alpha01,
   ) {
+    final List<int> src = comps is Uint8List ? comps : comps.cast<int>();
     if (originalHeight != height || originalWidth != width) {
-      resizeRgbaImage(comps.cast<int>(), dest, originalWidth, originalHeight,
-          width, height, alpha01);
+      resizeRgbaImage(
+          src, dest, originalWidth, originalHeight, width, height, alpha01);
     } else {
-      copyRgbaImage(comps.cast<int>(), dest, alpha01);
+      copyRgbaImage(src, dest, alpha01);
     }
   }
 }
@@ -515,10 +616,24 @@ class DeviceCmykCS extends ColorSpace {
     Uint8List dest,
     int destOffset,
   ) {
-    final c = src[srcOffset] * srcScale;
-    final m = src[srcOffset + 1] * srcScale;
-    final y = src[srcOffset + 2] * srcScale;
-    final k = src[srcOffset + 3] * srcScale;
+    _cmykToRgb(
+      src[srcOffset] * srcScale,
+      src[srcOffset + 1] * srcScale,
+      src[srcOffset + 2] * srcScale,
+      src[srcOffset + 3] * srcScale,
+      dest,
+      destOffset,
+    );
+  }
+
+  static void _cmykToRgb(
+    double c,
+    double m,
+    double y,
+    double k,
+    Uint8List dest,
+    int destOffset,
+  ) {
 
     dest[destOffset] = (255 +
             c *
@@ -595,6 +710,21 @@ class DeviceCmykCS extends ColorSpace {
     int alpha01,
   ) {
     final scale = 1 / ((1 << bits) - 1);
+    if (src is Uint8List) {
+      for (var i = 0; i < count; i++) {
+        _cmykToRgb(
+          src[srcOffset] * scale,
+          src[srcOffset + 1] * scale,
+          src[srcOffset + 2] * scale,
+          src[srcOffset + 3] * scale,
+          dest,
+          destOffset,
+        );
+        srcOffset += 4;
+        destOffset += 3 + alpha01;
+      }
+      return;
+    }
     for (var i = 0; i < count; i++) {
       _toRgb(src, srcOffset, scale, dest, destOffset);
       srcOffset += 4;

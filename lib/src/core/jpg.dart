@@ -178,24 +178,40 @@ class JpegImage {
       final sourceChannels = image.bytesPerPixel;
       final targetChannels = forceRgba ? 4 : (forceRgb ? 3 : sourceChannels);
       final output = Uint8List(targetWidth * targetHeight * targetChannels);
+      final pixels = image.pixels;
+      final sourceWidth = image.width;
+      final sourceHeight = image.height;
+      if (targetWidth == sourceWidth &&
+          targetHeight == sourceHeight &&
+          targetChannels == sourceChannels) {
+        output.setRange(0, output.length, pixels);
+        return output;
+      }
+      final copied =
+          sourceChannels < targetChannels ? sourceChannels : targetChannels;
+      // The source column of every target column, computed once.
+      final sourceColumns = Int32List(targetWidth);
+      for (var x = 0; x < targetWidth; x++) {
+        sourceColumns[x] = (x * sourceWidth ~/ targetWidth) * sourceChannels;
+      }
+      var target = 0;
       for (var y = 0; y < targetHeight; y++) {
-        final sourceY = y * image.height ~/ targetHeight;
+        final sourceRow =
+            (y * sourceHeight ~/ targetHeight) * sourceWidth * sourceChannels;
         for (var x = 0; x < targetWidth; x++) {
-          final sourceX = x * image.width ~/ targetWidth;
-          final source = (sourceY * image.width + sourceX) * sourceChannels;
-          final target = (y * targetWidth + x) * targetChannels;
+          final source = sourceRow + sourceColumns[x];
           if (sourceChannels == 1 && targetChannels >= 3) {
-            output[target] =
-                output[target + 1] = output[target + 2] = image.pixels[source];
+            final value = pixels[source];
+            output[target] = value;
+            output[target + 1] = value;
+            output[target + 2] = value;
           } else {
-            final copied = sourceChannels < targetChannels
-                ? sourceChannels
-                : targetChannels;
             for (var channel = 0; channel < copied; channel++) {
-              output[target + channel] = image.pixels[source + channel];
+              output[target + channel] = pixels[source + channel];
             }
           }
           if (targetChannels == 4) output[target + 3] = 255;
+          target += targetChannels;
         }
       }
       return output;

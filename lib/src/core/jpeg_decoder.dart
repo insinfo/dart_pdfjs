@@ -1083,7 +1083,11 @@ class _Decoder {
           'defined.');
     }
 
-    _coefficients.fillRange(0, 64, 0);
+    // A plain loop: `fillRange` on typed lists is slow in JavaScript.
+    final coefficients = _coefficients;
+    for (var i = 0; i < 64; i++) {
+      coefficients[i] = 0;
+    }
 
     final size = _decodeSymbol(dc);
     final diff = size == 0 ? 0 : _extend(_bits(size), size);

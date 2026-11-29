@@ -193,7 +193,11 @@ class MessageHandler {
       [List<dynamic>? transfers]) {
     final streamId = _streamId++;
     final startCompleter = Completer<void>();
-    final holder = _MessageStreamController(startCall: startCompleter);
+    final holder = _MessageStreamController(startCall: startCompleter)
+      ..highWaterMark = queueingStrategy is Map &&
+              queueingStrategy['highWaterMark'] is num
+          ? (queueingStrategy['highWaterMark'] as num).toDouble()
+          : null;
     late final StreamController<dynamic> controller;
 
     controller = StreamController<dynamic>(
@@ -379,7 +383,25 @@ class MessageHandler {
         if (streamController == null || streamController.isClosed) {
           break;
         }
-        streamController.controller?.add(data['chunk']);
+        final controller = streamController.controller;
+        controller?.add(data['chunk']);
+        // The chunks are handed to the listener at once, so the queue of
+        // the stream is empty again: like a `ReadableStream`, ask the sink
+        // for more data (this resolves its `ready` promise). Only for the
+        // streams with an explicit queueing strategy, the others rely on
+        // the pause/resume of the subscription.
+        final highWaterMark = streamController.highWaterMark;
+        if (highWaterMark != null &&
+            controller != null &&
+            !controller.isPaused) {
+          comObj.postMessage({
+            'sourceName': sourceName,
+            'targetName': targetName,
+            'stream': StreamKind.pull,
+            'streamId': streamId,
+            'desiredSize': highWaterMark,
+          });
+        }
         break;
       case StreamKind.close:
         if (streamController == null || streamController.isClosed) {
@@ -434,6 +456,7 @@ class MessageHandler {
           }
         });
         streamSink.isCancelled = true;
+        streamSink.releaseReady();
         _streamSinks.remove(streamId);
         break;
       default:
@@ -504,6 +527,9 @@ class _MessageStreamController {
   Completer<void>? pullCall;
   Completer<void>? cancelCall;
   bool isClosed = false;
+
+  /// The `highWaterMark` of the queueing strategy given to `sendWithStream`.
+  double? highWaterMark;
 }
 
 class _MessageStreamSink {
@@ -512,8 +538,9 @@ class _MessageStreamSink {
         onEnqueue,
     required void Function() onClose,
     required void Function(dynamic reason) onError,
-    required this.desiredSize,
-  })  : _onEnqueue = onEnqueue,
+    required double desiredSize,
+  })  : _desiredSize = desiredSize,
+        _onEnqueue = onEnqueue,
         _onClose = onClose,
         _onError = onError;
 
@@ -524,13 +551,35 @@ class _MessageStreamSink {
   FutureOr<void> Function()? onPull;
   FutureOr<void> Function(dynamic reason)? onCancel;
   bool isCancelled = false;
-  double desiredSize;
+  double _desiredSize;
+  Completer<void>? _ready;
+
+  double get desiredSize => _desiredSize;
+
+  set desiredSize(double value) {
+    _desiredSize = value;
+    if (value > 0) {
+      releaseReady();
+    }
+  }
+
+  /// Resolved when the stream wants more data (`desiredSize > 0`), as the
+  /// `ready` promise of the pdf.js sink.
+  Future<void> get ready => _desiredSize > 0 || isCancelled
+      ? Future<void>.value()
+      : (_ready ??= Completer<void>()).future;
+
+  void releaseReady() {
+    final ready = _ready;
+    _ready = null;
+    ready?.complete();
+  }
 
   void enqueue(dynamic chunk, {double size = 1, List<dynamic>? transfers}) {
     if (isCancelled) {
       return;
     }
-    desiredSize -= size;
+    _desiredSize -= size;
     _onEnqueue(chunk, size, transfers);
   }
 
@@ -539,6 +588,7 @@ class _MessageStreamSink {
       return;
     }
     isCancelled = true;
+    releaseReady();
     _onClose();
   }
 
@@ -547,6 +597,7 @@ class _MessageStreamSink {
       return;
     }
     isCancelled = true;
+    releaseReady();
     _onError(reason);
   }
 }

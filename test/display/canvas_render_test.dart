@@ -196,9 +196,12 @@ void main() {
       final fontName = (opList.argsArray[setFont] as List)[0] as String;
       final font = r.page.commonObjs.get(fontName) as FontFaceObject;
       expect(font.missingFile, isTrue);
-      // Without a font file (nor a system font substitution) there is nothing
-      // to attach to the document: the fallback CSS family is used.
-      expect(font.attached, isFalse);
+      // Without a font file, the worker substitutes a system font (as pdf.js
+      // with `useSystemFonts`), which the font loader attaches to the
+      // document through `loadSystemFont`.
+      expect(font.systemFontInfo, isNotNull);
+      expect(font.systemFontInfo!['baseFontName'], 'Helvetica');
+      expect(font.attached, isTrue);
       expect(font.fallbackName, 'sans-serif');
       final showText = opList.fnArray.indexOf(OPS.showText);
       final glyphs = (opList.argsArray[showText] as List)[0] as List;

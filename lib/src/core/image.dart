@@ -369,14 +369,12 @@ class PDFImage {
 
     final length = width * height * numComps;
     var bufferPos = 0;
-    final List<int> output = bpc <= 8
-        ? Uint8List(length)
-        : (bpc <= 16 ? Uint16List(length) : Uint32List(length));
     final rowComps = width * numComps;
     final max = (1 << bpc) - 1;
     var i = 0;
 
     if (bpc == 1) {
+      final output = Uint8List(length);
       for (var j = 0; j < height; j++) {
         final loop1End = i + (rowComps & ~7);
         final loop2End = i + rowComps;
@@ -403,7 +401,40 @@ class PDFImage {
           }
         }
       }
-    } else {
+      return output;
+    }
+    if (bpc < 8) {
+      // Same loop as below with a typed output (monomorphic in JavaScript).
+      final output = Uint8List(length);
+      var bits = 0;
+      var buf = 0;
+      for (var k = 0; k < length; ++k) {
+        if (k % rowComps == 0) {
+          buf = 0;
+          bits = 0;
+        }
+
+        while (bits < bpc) {
+          buf = (buf << 8) | buffer[bufferPos++];
+          bits += 8;
+        }
+
+        final remainingBits = bits - bpc;
+        var value = buf >> remainingBits;
+        if (value < 0) {
+          value = 0;
+        } else if (value > max) {
+          value = max;
+        }
+        output[k] = value;
+        buf &= (1 << remainingBits) - 1;
+        bits = remainingBits;
+      }
+      return output;
+    }
+    final List<int> output =
+        bpc <= 16 ? Uint16List(length) : Uint32List(length);
+    {
       var bits = 0;
       var buf = 0;
       for (var k = 0; k < length; ++k) {

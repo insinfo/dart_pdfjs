@@ -334,6 +334,8 @@ class WorkerTransport {
     ];
   }
 
+  static const int _textContentChunkSize = 100;
+
   /// Streams the text content of a page and merges its chunks.
   Future<Map<String, dynamic>> getTextContent(
     int pageIndex, {
@@ -352,7 +354,10 @@ class WorkerTransport {
         'disableNormalization': disableNormalization,
         'normalizeWhitespace': normalizeWhitespace,
       },
-      null,
+      // `TEXT_CONTENT_CHUNK_SIZE` of pdf.js: the worker may enqueue up to 100
+      // text items before waiting for the next pull (the size of a chunk is
+      // the number of its items).
+      <String, dynamic>{'highWaterMark': _textContentChunkSize},
     );
     await for (final chunk in stream) {
       final value = Map<String, dynamic>.from(chunk as Map);

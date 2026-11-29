@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- Rendering hung forever on pages using a substituted (non-embedded) font
+  with a real Web Worker: the `systemFontInfo` of the font could not go
+  through the worker codec. It is now the plain object of upstream, so the
+  display also loads the system font like pdf.js.
+- Unicode normalization (NFC/NFD/NFKC/NFKD) did nothing outside the tests:
+  the decomposition tables were only loaded by an `assert`. Ligatures such
+  as `ﬁ` are again normalized in the text content.
+- Compiled to JavaScript, the CIDs of the built-in binary CMaps (CJK fonts)
+  and the PostScript `not` operator used the unsigned 32-bit result of the
+  dart2js `~` operator instead of the signed one of pdf.js.
+
+### Changed
+
+- FlateDecode streams (page contents, fonts, CMaps and images) are
+  decompressed with the browser `DecompressionStream` when available, as in
+  pdf.js; embedded CMap streams no longer throw when they are asynchronous.
+- The text content stream uses the queueing strategy of pdf.js
+  (`highWaterMark` of 100 items) and waits for the sink `ready` promise
+  instead of yielding to the event loop after every operator.
+- Faster rendering in the browser (about 6x on the benchmark documents):
+  typed fast paths in the color spaces, images, JPEG and ICC conversions,
+  Flate Huffman tables and matrix products, and a worker codec that no
+  longer tests every typed array kind for each value.
+
 ## 1.0.0 - 2026-11-28
 
 First public release of the pure Dart port of Mozilla PDF.js, published as

@@ -59,6 +59,18 @@ class FontSubstitutionInfo {
   final String baseFontName;
   final String src;
   final FontStyleInfo style;
+
+  /// The plain object form of upstream (`font.systemFontInfo`), which is
+  /// mutated by `Font.fallbackToSystemFont`, sent by the worker and read by
+  /// the display `FontLoader` and the font binary transform.
+  Map<String, dynamic> toMap() => <String, dynamic>{
+        'css': css,
+        'guessFallback': guessFallback,
+        'loadedName': loadedName,
+        'baseFontName': baseFontName,
+        'src': src,
+        'style': <String, dynamic>{'style': style.style, 'weight': style.weight},
+      };
 }
 
 abstract class FontSubstitutionIdFactory {
