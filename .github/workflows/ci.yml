@@ -110,5 +110,6 @@ jobs:
           test/core/postscript_wasm_compiler_browser_test.dart
           test/core/jbig2_ccittfax_wasm_browser_test.dart
           test/core/js_int_semantics_test.dart
+          test/core/brotli_decode_test.dart
           test/viewer
           -p chrome

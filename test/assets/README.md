@@ -24,4 +24,10 @@ gray; `bug886717.pdf`: CMYK `mft1` profile with a Lab PCS) and `iccs/` are
 used by `test/core/icc_colorspace_test.dart`, which checks the pure Dart qcms
 port against values computed with the upstream qcms wasm module.
 
+`brotli/` holds Brotli streams made for `test/core/brotli_test.dart` with the
+reference `brotli` tool (version 1.2.1) from the deterministic inputs of
+`test/core/brotli_fixtures.dart` (and from the repository `LICENSE` for
+`license_*.br`); `pdfs/Brotli-Prototype-FileA.pdf` (`/BrotliDecode` streams)
+is used by the same test.
+
 These files are excluded from the published package (see `.pubignore`).

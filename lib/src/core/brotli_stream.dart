@@ -1,58 +1,79 @@
-// Copyright 2026 Mozilla Foundation
+// Copyright 2026 Mozilla Foundation (original JS)
 // Ported to Dart, 2026. Apache License 2.0.
 
 import 'dart:typed_data';
+
 import 'base_stream.dart';
+import 'brotli_decode.dart';
 import 'decode_stream.dart';
-import 'stream.dart';
+import 'stream.dart' as pdf_stream;
 
+/// Decoder of the `/BrotliDecode` filter.
 class BrotliStream extends DecodeStream {
-  bool _isAsync = true;
+  bool _isAsync = DecodeStream.isDecompressionStreamSupported;
 
-  BrotliStream(BaseStream str, int? maybeLength) : super(maybeLength ?? 0) {
-    this.stream = str;
-    this.dict = (str as dynamic).dict;
+  BrotliStream(BaseStream str, [int? maybeLength]) : super(maybeLength ?? 0) {
+    stream = str;
+    dict = (str as dynamic).dict;
   }
 
   @override
   void readBlock([dynamic decoderOptions]) {
-    // TODO: implement brotli decode natively or use a package
-    // final bytes = stream!.getBytes();
-    // const decodedData = BrotliDecode(new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length));
-    throw UnimplementedError('Brotli decoding is not yet implemented (Stub)');
-    
-    /*
-    buffer = Uint8List.view(decodedData.buffer, decodedData.byteOffset, decodedData.length);
+    // TODO: add some telemetry to measure how often we fallback here.
+    // Get all bytes from the input stream
+    final bytes = stream!.getBytes();
+    final decodedData = brotliDecode(bytes);
+
+    buffer = decodedData;
     bufferLength = buffer.length;
     isEof = true;
-    */
-  }
-
-  Future<Uint8List> getImageData(int length, [dynamic decoderOptions]) async {
-    final data = await asyncGetBytes();
-    
-    // if data was possible to be null, we would do: return getBytes(length);
-    if (data.length <= length) {
-      return data;
-    }
-    return data.sublist(0, length);
   }
 
   @override
+  Future<Uint8List> getImageData(int length, [dynamic decoderOptions]) async {
+    final data = await asyncGetBytes();
+    if (data.length <= length) {
+      return data;
+    }
+    return Uint8List.sublistView(data, 0, length);
+  }
+
+  /// Decompresses the whole stream, with the browser `DecompressionStream`
+  /// when possible.
+  ///
+  /// Upstream returns `null` when `DecompressionStream` fails (the callers
+  /// then read the stream itself); here the bytes decoded by the Dart decoder
+  /// are returned instead, which is the same data.
+  @override
   Future<Uint8List> asyncGetBytes() async {
-    // TODO: implement DecompressionStream fallback logic if possible
-    /*
-    final { decompressed, compressed } = await this.asyncGetBytesFromDecompressionStream("brotli");
+    final (:decompressed, :compressed) =
+        await asyncGetBytesFromDecompressionStream('brotli');
     if (decompressed != null) {
+      // Also keep the data for the synchronous readers of this stream: the
+      // underlying stream was entirely consumed above.
+      buffer = decompressed;
+      bufferLength = decompressed.length;
+      isEof = true;
       return decompressed;
     }
-    */
-    
+    // DecompressionStream failed (for example because there are some extra
+    // bytes after the end of the compressed data), so we fallback to our
+    // decoder.
+    // We already get the bytes from the underlying stream, so we just reuse
+    // them to avoid get them again.
     _isAsync = false;
-    final compressed = stream!.getBytes();
-    stream = Stream(compressed, 0, compressed.length, dict);
+    // Restart the decoding from the beginning of the compressed data.
+    buffer = Uint8List(0);
+    bufferLength = 0;
+    isEof = false;
+    stream = pdf_stream.Stream(
+      compressed,
+      0,
+      compressed.length,
+      stream!.dict,
+    );
     reset();
-    return Uint8List(0);
+    return getBytes();
   }
 
   @override
